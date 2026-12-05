@@ -4,7 +4,7 @@ An open-source Minecraft launcher with an upsell-free Wardrobe. OneFOSSLauncher 
 
 ## Download for Windows
 
-Download the Windows x64 ZIP from [GitHub Releases](https://github.com/MrCool-888/OneFOSSLauncher/releases/latest). Extract it to a folder you can write to, then open `OneFOSSLauncher.exe` from that folder. Keep the included runtime DLLs alongside the executable.
+Get the Windows x64 download from [GitHub Releases](https://github.com/MrCool-888/OneFOSSLauncher/releases/latest). Run the Setup EXE when available. For the first release's ZIP, extract it and open `OneFOSSLauncher.exe`. Keep the included runtime DLLs alongside the executable.
 
 The release build uses `%APPDATA%\Polyfrost\OneClientClean` for launcher settings by default. Minecraft data can be stored in a folder you choose during setup.
 
@@ -16,9 +16,11 @@ The release build uses `%APPDATA%\Polyfrost\OneClientClean` for launcher setting
 
 You can also manage Minecraft instances, import modpacks, and browse mods, resource packs, and shaders.
 
+To equip your own bundles in Minecraft on the seven bundled profiles, use [OneFOSS Local Cosmetics](local-cosmetics/README.md).
+
 ## Updates
 
-OneFOSSLauncher checks this repository’s latest stable GitHub release at startup. A newer version brings up a notification with a link to the release page. Download and extract the new ZIP to update. The launcher’s changelog also reads from this repository’s releases.
+OneFOSSLauncher checks this repository’s latest stable GitHub release at startup. A newer version brings up a notification with a link to the release page. Run the new Setup EXE to update. The launcher’s changelog also reads from this repository’s releases.
 
 ## Build from source
 
@@ -37,6 +39,17 @@ cargo build --locked --release -p oneclient_app
 ```
 
 On Windows, Cargo writes the executable to `target/release/oneclient_app.exe`. Development builds use the separate `OneClientClean-dev` settings directory.
+
+### Build a Windows Setup EXE
+
+After building the release executable, run these commands on Windows with PowerShell 7, Python, and the Visual C++ build tools installed.
+
+```powershell
+cargo install cargo-packager --version 0.11.8 --locked
+pwsh -File distribution/windows/build-setup.ps1
+```
+
+The versioned Setup EXE is written to `target/windows-setup/`. It installs for the current Windows user and includes the Visual C++ runtime. Pushing a version tag such as `v2.14.3` builds the same installer and attaches it to a GitHub release draft.
 
 ## Contributing
 

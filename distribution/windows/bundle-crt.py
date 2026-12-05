@@ -108,11 +108,13 @@ def main() -> None:
         help="Microsoft.VC*.CRT directory to copy from (default: ask vswhere)",
     )
     ap.add_argument("--arch", choices=("x64", "arm64"), default="x64")
+    ap.add_argument("--stage-only", action="store_true", help="Copy the runtime without editing Cargo.toml")
     args = ap.parse_args()
 
     crt_dir = args.crt_dir.resolve() if args.crt_dir else find_crt_dir(args.arch)
     dlls = collect(crt_dir, args.out_dir.resolve())
-    patch(args.cargo_toml.resolve(), dlls)
+    if not args.stage_only:
+        patch(args.cargo_toml.resolve(), dlls)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+name: Build Windows Setup
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    if: github.repository == 'MrCool-888/OneFOSSLauncher'
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-rust
+      - name: Build launcher and package Setup
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $launcher = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'oneclient_app'
+          if ($LASTEXITCODE -ne 0 -or $launcher.version -ne $version) { throw 'The release tag must match the launcher version.' }
+          cargo build --locked --release -p oneclient_app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo install cargo-packager --version 0.11.8 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./distribution/windows/build-setup.ps1
+      - name: Attach Setup to the release draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $exe = "target/windows-setup/OneFOSSLauncher-$($tag.Substring(1))-windows-x64-setup.exe"
+          $draft = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if (-not ($draft | ConvertFrom-Json).isDraft) { throw 'The release is already public. Upload Setup before publishing a release.' }
+            gh release upload $tag $exe --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag $exe --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "OneFOSSLauncher $($tag.Substring(1))" --generate-notes
+          }
+          exit $LASTEXITCODE
