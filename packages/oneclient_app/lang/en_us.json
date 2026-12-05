@@ -2493,7 +2493,6 @@
   "oneclient.ui.relative_time.minutes": "%sm ago",
   "oneclient.updater.available.title": "Update available",
   "oneclient.updater.downloading": "Downloading OneFOSSLauncher %s",
-  "oneclient.updater.failed.title": "Update failed",
   "oneclient.updater.finished.body": "OneFOSSLauncher %s is ready. Restart to apply.",
   "oneclient.updater.finished.title": "Finished Downloading",
   "oneclient.updater.manual.body": "OneFOSSLauncher %s is available. Download the latest package from %s to update.",
