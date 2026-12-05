@@ -1000,7 +1000,7 @@ impl Component for LauncherUpdateSimulator {
             .spacing(10.)
             .child(
                 label()
-                    .text("Drives the real auto-update UX (prompt → download progress → \"restart to apply\") against a fake release, with no network or disk. \"Simulate Manual Update Toast\" shows the notify-only toast that non-AppImage Linux installs get. \"Check for Updates Now\" runs the real check against the release feed.")
+                    .text("Simulates an installation prompt and progress without a download. \"Simulate Manual Update Toast\" shows the release notification. \"Check for Updates Now\" checks OneFOSSLauncher releases on GitHub.")
                     .font_size(text_size(13.))
                     .color(colors::fg_secondary()),
             )
@@ -1031,7 +1031,6 @@ impl Component for LauncherUpdateSimulator {
                             .on_press(|_| {
                                 if let Ok(state) = crate::launcher::state() {
                                     crate::updater::spawn_update_check(
-                                        false,
                                         state.services.events.clone(),
                                     );
                                 }

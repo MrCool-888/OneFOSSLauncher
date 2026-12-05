@@ -1,6 +1,6 @@
 [package]
 name = "oneclient_app"
-description = "OneClient Freya App"
+description = "OneFOSSLauncher desktop application"
 version = { workspace = true }
 license = { workspace = true }
 edition = { workspace = true }
@@ -53,7 +53,8 @@ directories.workspace = true
 dunce.workspace = true
 percent-encoding.workspace = true
 
-cargo-packager-updater = "=0.2.3"
+reqwest.workspace = true
+semver = "=1.0.28"
 
 # rfd = "=0.17.2"
 # open = "=5.4.0"
@@ -98,13 +99,13 @@ windows = { version = "=0.62.2", features = [
 winresource = "=0.1.31"
 
 [package.metadata.packager]
-product-name = "OneClient"
-identifier = "org.polyfrost.OneClient"
+product-name = "OneFOSSLauncher"
+identifier = "io.github.MrCool-888.OneFOSSLauncher"
 category = "Game"
-publisher = "Polyfrost Inc."
+publisher = "OneFOSSLauncher contributors"
 copyright = "© 2026 Polyfrost Inc."
-homepage = "https://polyfrost.org/projects/oneclient"
-long-description = "Next-generation open source Minecraft launcher"
+homepage = "https://github.com/MrCool-888/OneFOSSLauncher"
+long-description = "Open-source Minecraft launcher with an upsell-free Wardrobe"
 formats = ["nsis", "app", "dmg", "deb", "appimage"]
 binaries = [{ path = "oneclient_app", main = true }]
 icons = [
@@ -127,7 +128,6 @@ entitlements = "distribution/App.entitlements"
 info-plist-path = "distribution/Info.plist"
 
 [package.metadata.packager.dmg]
-background = "distribution/dmg-background.tiff"
 window-size = { width = 600, height = 400 }
 app-position = { x = 160, y = 190 }
 application-folder-position = { x = 440, y = 190 }
@@ -179,7 +179,7 @@ Section "-VCRedist"
   ${EndIf}
 
   ${If} $PassiveMode != 1
-    MessageBox MB_OK|MB_ICONEXCLAMATION "This build of OneClient needs the Microsoft Visual C++ Redistributable (x64) 14.40 or newer. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this installer again."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "This build of OneFOSSLauncher needs the Microsoft Visual C++ Redistributable (x64) 14.40 or newer. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this installer again."
   ${EndIf}
 
   vcredist_done:

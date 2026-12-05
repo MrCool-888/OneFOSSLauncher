@@ -11,6 +11,7 @@ on:
 
 jobs:
   resolve:
+    if: github.repository == 'Polyfrost/OneLauncher'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.parse.outputs.version }}

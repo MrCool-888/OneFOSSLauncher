@@ -47,6 +47,12 @@ This includes, but may not be limited to, the following files:
 
 The following are libraries, projects, and codebases which we (Polyfrost and Contributors) copied or modified, with additional attribution inline (THIS IS A NON-EXHAUSTIVE LIST, IF WE ARE MISSING A LICENSE, PLEASE LEAVE A TICKET IN [our Discord server](https://polyfrost.org/discord)):
 
+### Fonts
+
+Poppins and JetBrains Mono are distributed under the SIL Open Font License. See the font notices for [Poppins](packages/oneclient_app/assets/fonts/Poppins/OFL.txt) and [JetBrains Mono](packages/oneclient_app/assets/fonts/JetBrainsMono/OFL.txt).
+
+The Minecraft-themed display fonts credit Jacob Debono and JDGraphics Fonts. Their font metadata describes them as free for commercial use.
+
 ## [Gamemode]
 
 ```txt

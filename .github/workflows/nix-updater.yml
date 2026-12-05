@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   update:
+    if: github.repository == 'Polyfrost/OneLauncher'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

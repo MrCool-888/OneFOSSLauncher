@@ -1,114 +1,47 @@
-<div align="center">
+# OneFOSSLauncher
 
-<img src=".github/media/RepoBanner.png" alt="Repository Banner" />
+An open-source Minecraft launcher with an upsell-free Wardrobe. OneFOSSLauncher is an independent fork of Polyfrost’s [OneLauncher](https://github.com/Polyfrost/OneLauncher).
 
-# OneClient  |  OneLauncher
-The monorepo containing the code for OneLauncher, OneClient, and their core backend.
+## Download for Windows
 
-OneClient is a Minecraft client featuring fully 100% open-source components, offering many packaged and pre-configured mods in one click.
+Download the Windows x64 ZIP from [GitHub Releases](https://github.com/MrCool-888/OneFOSSLauncher/releases/latest). Extract it to a folder you can write to, then open `OneFOSSLauncher.exe` from that folder. Keep the included runtime DLLs alongside the executable.
 
-</div>
+The release build uses `%APPDATA%\Polyfrost\OneClientClean` for launcher settings by default. Minecraft data can be stored in a folder you choose during setup.
 
-## OneClient Clean
+## Wardrobe
 
-This fork removes launcher storefront promotions and checkout. Open **Wardrobe → Catalog** to preview public cosmetics. **Wardrobe → Cosmetics** equips items from your Minecraft and Poly+ inventories.
+- **Cosmetics** lets you equip items from your Minecraft and Poly+ inventories and manage your skins and outfits.
+- **Catalog** lets you preview public Poly+ cosmetics. The launcher removes prices, featured bundles, the cart, checkout, and the automatic search popover.
+- Polyfrost’s service handles account ownership for Poly+ cosmetics. Catalog previews are local to the launcher.
 
-Run the fork from source with `cargo run --locked -p oneclient_app`. OneClient Clean uses a separate data directory and URL scheme and keeps its builds separate from upstream updates.
+You can also manage Minecraft instances, import modpacks, and browse mods, resource packs, and shaders.
 
-## Installing upstream OneClient
+## Updates
 
-You can install the latest release of OneClient from our website: [https://polyfrost.org/projects/oneclient](https://polyfrost.org/projects/oneclient)
-as well as our [GitHub releases](https://github.com/Polyfrost/OneLauncher/releases/latest).
+OneFOSSLauncher checks this repository’s latest stable GitHub release at startup. A newer version brings up a notification with a link to the release page. Download and extract the new ZIP to update. The launcher’s changelog also reads from this repository’s releases.
 
-| Windows (x86_64 & ARM64) | macOS (Intel & Apple Silicon) | Linux (x86_64)                                          |
-|--------------------------|-------------------------------|---------------------------------------------------------|
-| Installer 🔄      | DMG 🔄                        | AppImage 🔄                                             |
-|                  | App Bundle 🔄                 | DEB                                                     |
-|                  |                               | RPM                                                     |
-|                  |                               | *[RPM (COPR)](https://copr.fedorainfracloud.org/coprs/polyfrost/OneClient/) 🔄 |
-|                  |                               | [AUR](https://aur.archlinux.org/packages/oneclient-bin)|
-|                  |                               | Flatpak|
+## Build from source
 
-> 🔄 = Has support for autoupdating built-in
+Use Rust 1.97 or later. On Windows, install the MSVC C++ build tools and a Windows SDK.
 
-<details>
-
-<summary><h3>Flatpak Installation</h3></summary>
-
-On most big distros, you can just double-click the .flatpak file to install it. You can also:
-1. First, navigate to the folder the .flatpak was downloaded in: (e.g. Downloads)
-```
-cd Downloads
-```
-2. You can then install the package: (change filename with the one you downloaded)
-```
-flatpak install ./OneClient_2.11.0_linux_x86_64.flatpak 
-```
-</details>
-<details>
-
-<summary><h3>COPR Installation</h3></summary>
-
-On supported distributions (RHEL, Fedora, etc.), you can make use of the Fedora COPR instead of using the AppImage or manually installing the RPM file.
-1. First, you have to enable the repository:
-```
-sudo dnf copr enable polyfrost/OneClient
-```
-2. You can then install the package:
-```
-sudo dnf install oneclient-bin
+```sh
+git clone https://github.com/MrCool-888/OneFOSSLauncher.git
+cd OneFOSSLauncher
+cargo run --locked -p oneclient_app
 ```
 
-</details>
+To build an optimized executable:
+
+```sh
+cargo build --locked --release -p oneclient_app
+```
+
+On Windows, Cargo writes the executable to `target/release/oneclient_app.exe`. Development builds use the separate `OneClientClean-dev` settings directory.
 
 ## Contributing
 
-We welcome contributions! Please read our [contributing guidelines](CONTRIBUTING.md) before getting started.
+Open pull requests against the fork. For bug fixes, include the launcher version, operating system, and steps to reproduce the issue. [Development guidelines](CONTRIBUTING.md)
 
+## License and credits
 
-### Requirements
-
-The project targets **Rust 1.97** or later. You can install Rust via [rustup](https://rustup.rs/).
-
-
-### Building & Running
-
-```sh
-# Run the app
-cargo run -p oneclient_app
-
-# Build a release binary
-cargo build -p oneclient_app --release
-```
-
-
-### Packaging / Releasing
-
-Installers are produced with [**cargo-packager**](https://github.com/crabnebula-dev/cargo-packager)
-(the standalone bundler spun out of the Tauri bundler). Config lives in
-[`packages/oneclient_app/Cargo.toml`](./packages/oneclient_app/Cargo.toml) under
-`[package.metadata.packager]`.
-
-```sh
-cargo install cargo-packager --locked
-
-# Build the binary, then bundle it for the current OS:
-cargo build --release -p oneclient_app
-cargo packager --release -p oneclient_app --formats <targets>
-#   Windows: nsis      macOS: app,dmg      Linux: deb,appimage
-```
-
-
-### Versioning
-
-The workspace shares a single version, defined in the root [`Cargo.toml`](./Cargo.toml) under `[workspace.package]`.
-
-Versions and release notes come from [Knope](https://knope.tech) change files in [`.changeset/`](./.changeset).
-Add one per user-facing change with `knope document-change` (installed via `cargo install knope`). The
-`OneClient Release Build` workflow consumes them, bumps the version, writes [`CHANGELOG.md`](./CHANGELOG.md),
-and uses the new entry as the GitHub release body, which is what the launcher's changelog page shows.
-
-
-## Code signing
-
-This program uses free code signing provided by [SignPath.io](https://signpath.io?utm_source=foundation&utm_medium=github&utm_campaign=0install), and a certificate by the [SignPath Foundation](https://signpath.org?utm_source=foundation&utm_medium=github&utm_campaign=0install). We thank them very much to their contributions to OSS software!
+The launcher source is licensed under [GPL-3.0-only](LICENSE). Polyfrost and its contributors created the upstream launcher. See [ATTRIBUTION.md](ATTRIBUTION.md) for third-party notices.

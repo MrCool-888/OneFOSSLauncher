@@ -4,7 +4,7 @@ use oneclient_net::RequestClient;
 use oneclient_net::{EtagPolicy, fetch_cached};
 
 const CHANGELOG_URL: &str =
-    "https://github.com/Polyfrost/OneLauncher/releases/latest/download/changelog.json";
+    "https://api.github.com/repos/MrCool-888/OneFOSSLauncher/releases?per_page=50";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ChangelogEntry {
@@ -12,9 +12,17 @@ pub struct ChangelogEntry {
     pub body: String,
 }
 
+#[derive(serde::Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    body: Option<String>,
+    draft: bool,
+    prerelease: bool,
+}
+
 #[tracing::instrument(level = "debug", skip(net))]
 pub async fn fetch_changelog(net: &RequestClient) -> LauncherResult<Vec<ChangelogEntry>> {
-    let cache_path = paths::caches_dir()?.join("changelog.json");
+    let cache_path = paths::caches_dir()?.join("onefoss-releases.json");
 
     let fetched = fetch_cached(net, CHANGELOG_URL, &cache_path, EtagPolicy::CommitNow)
         .await?
@@ -22,5 +30,17 @@ pub async fn fetch_changelog(net: &RequestClient) -> LauncherResult<Vec<Changelo
             reason: "changelog is unavailable and not cached".to_string(),
         })?;
 
-    Ok(fetched.json()?)
+    let releases: Vec<GitHubRelease> = fetched.json()?;
+    Ok(releases
+        .into_iter()
+        .filter(|release| !release.draft && !release.prerelease)
+        .map(|release| ChangelogEntry {
+            version: release
+                .tag_name
+                .strip_prefix('v')
+                .unwrap_or(&release.tag_name)
+                .to_string(),
+            body: release.body.unwrap_or_default(),
+        })
+        .collect())
 }

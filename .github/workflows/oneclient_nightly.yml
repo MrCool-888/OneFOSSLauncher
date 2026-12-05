@@ -28,6 +28,7 @@ env:
 
 jobs:
   build:
+    if: github.repository == 'Polyfrost/OneLauncher'
     permissions:
       contents: read
     strategy:
@@ -358,7 +359,7 @@ jobs:
 
   prune-caches:
     needs: build
-    if: always()
+    if: ${{ always() && github.repository == 'Polyfrost/OneLauncher' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
