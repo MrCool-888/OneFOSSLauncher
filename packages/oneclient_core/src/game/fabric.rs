@@ -1,8 +1,15 @@
 use std::path::Path;
 
+use crate::clusters::Cluster;
 use oneclient_common::domain::GameLoader;
+use oneclient_content::packages::local_manifest::read_jar_mod_id;
+use oneclient_db::models::ClusterKind;
 
 const MODS_FOLDER_PROPERTY: &str = "fabric.modsFolder";
+const ADD_MODS_PROPERTY: &str = "fabric.addMods";
+const LOCAL_COSMETICS_ID: &str = "onefoss_local_cosmetics";
+const LOCAL_COSMETICS_JAR: &str = "local-cosmetics/OneFOSSLocalCosmetics.jar";
+const POLYPLUS_VERSION: &str = "2.5.4";
 
 // version 0.15.0 is required for fabric.modsFolder to work
 const MIN_LOADER_VERSION: Version = Version(0, 15, 0);
@@ -51,6 +58,123 @@ pub fn mods_folder_argument(
     }
 
     Some(format!("-D{MODS_FOLDER_PROPERTY}={}", mods_dir.display()))
+}
+
+fn supports_local_cosmetics(loader: GameLoader, minecraft: &str, fabric: &str) -> bool {
+    matches!(
+        (loader, minecraft),
+        (GameLoader::Ornithe, "1.8.9")
+            | (
+                GameLoader::Fabric,
+                "1.21.1" | "1.21.10" | "1.21.11" | "26.1.2" | "26.2" | "26.3"
+            )
+    ) && parse_version(fabric).is_some_and(|version| {
+        let minimum = Version(0, 16, 0);
+        version > minimum
+            || (version == minimum && !fabric.split('+').next().unwrap_or("").contains('-'))
+    })
+}
+
+fn system_property<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().rev().find_map(|arg| {
+        let property = arg.strip_prefix("-D")?;
+        let (key, value) = property.split_once('=').unwrap_or((property, ""));
+        (key == name).then_some(value)
+    })
+}
+
+pub(super) async fn local_cosmetics_argument(
+    cluster: &Cluster,
+    minecraft: &str,
+    loader_version: Option<&str>,
+    game_dir: &Path,
+    jvm_args: &[String],
+    game_args: &[String],
+) -> Option<String> {
+    if cluster.kind != ClusterKind::OneClient
+        || !supports_local_cosmetics(cluster.mc_loader, minecraft, loader_version?)
+    {
+        return None;
+    }
+
+    // Hand-written mod lists can include a different PolyPlus or add-on.
+    if system_property(jvm_args, ADD_MODS_PROPERTY).is_some()
+        || game_args.iter().any(|arg| arg == "--fabric.addMods")
+        || system_property(jvm_args, "fabric.debug.disableModIds").is_some_and(|ids| {
+            ids.split(',')
+                .any(|id| matches!(id.trim(), "polyplus" | LOCAL_COSMETICS_ID))
+        })
+    {
+        return None;
+    }
+
+    let executable = std::env::current_exe().ok()?;
+    let addon = executable.parent()?.join(LOCAL_COSMETICS_JAR);
+    let addon_path = addon.to_str()?;
+    let path_separator = if cfg!(windows) { ';' } else { ':' };
+    if addon_path.contains(path_separator) || !tokio::fs::metadata(&addon).await.ok()?.is_file() {
+        return None;
+    }
+
+    let mods_dir = if let Some(folder) = system_property(jvm_args, MODS_FOLDER_PROPERTY) {
+        game_dir.join(folder)
+    } else {
+        let game_folder = game_args
+            .windows(2)
+            .rev()
+            .find_map(|pair| (pair[0] == "--gameDir").then_some(pair[1].as_str()));
+        game_dir.join(game_folder.unwrap_or(".")).join("mods")
+    };
+    if !can_add_local_cosmetics(&mods_dir).await {
+        return None;
+    }
+
+    Some(format!("-D{ADD_MODS_PROPERTY}={addon_path}"))
+}
+
+async fn can_add_local_cosmetics(mods_dir: &Path) -> bool {
+    let Ok(mut jars) = polyio::read_dir(mods_dir).await else {
+        return false;
+    };
+    let mut found_polyplus = false;
+    loop {
+        let entry = match jars.next_entry().await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return found_polyplus,
+            Err(_) => return false,
+        };
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        let disabled = file_name.ends_with(".jar.disabled");
+        if file_name.starts_with('.') || !(file_name.ends_with(".jar") || disabled) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = tokio::fs::metadata(&path).await else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+                continue;
+            }
+        }
+        let Some(candidate) = read_jar_mod_id(&path).await else {
+            continue;
+        };
+        match candidate.id.as_str() {
+            LOCAL_COSMETICS_ID => return false,
+            "polyplus" if disabled => {}
+            "polyplus" if candidate.version.as_deref() != Some(POLYPLUS_VERSION) => return false,
+            "polyplus" => found_polyplus = true,
+            _ => {}
+        }
+    }
 }
 
 pub async fn drop_stale_remapped_jars<'a>(
@@ -176,6 +300,80 @@ mod tests {
         ] {
             assert!(!uses_cluster_mods_folder(loader, Some("0.16.5"), ""));
         }
+    }
+
+    #[test]
+    fn local_cosmetics_match_the_add_on_manifest() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../local-cosmetics/src/main/resources/fabric.mod.json"
+        ))
+        .unwrap();
+        assert_eq!(manifest["id"], LOCAL_COSMETICS_ID);
+        assert_eq!(manifest["depends"]["polyplus"], POLYPLUS_VERSION);
+        let minimum = manifest["depends"]["fabricloader"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(">=")
+            .unwrap();
+        let versions = manifest["depends"]["minecraft"].as_array().unwrap();
+        assert_eq!(versions.len(), 7);
+        for minecraft in versions {
+            let minecraft = minecraft.as_str().unwrap();
+            let loader = if minecraft == "1.8.9" {
+                GameLoader::Ornithe
+            } else {
+                GameLoader::Fabric
+            };
+            assert!(supports_local_cosmetics(loader, minecraft, minimum));
+            assert!(!supports_local_cosmetics(loader, minecraft, "0.15.0"));
+        }
+        assert!(!supports_local_cosmetics(
+            GameLoader::Fabric,
+            "1.8.9",
+            minimum
+        ));
+        assert!(!supports_local_cosmetics(
+            GameLoader::Fabric,
+            "1.21.4",
+            minimum
+        ));
+    }
+
+    #[tokio::test]
+    async fn bundled_cosmetics_need_compatible_polyplus_and_no_manual_copy() {
+        let mods = polyio::testing::ScratchDir::new("local_cosmetics_mods");
+        let polyplus = mods.join("polyplus.jar");
+        let manual = mods.join("manually-installed.jar");
+
+        assert!(!can_add_local_cosmetics(mods.path()).await);
+        write_mod(&polyplus, "polyplus", "0.0.1").await;
+        assert!(!can_add_local_cosmetics(mods.path()).await);
+        write_mod(&polyplus, "polyplus", POLYPLUS_VERSION).await;
+        assert!(can_add_local_cosmetics(mods.path()).await);
+        write_mod(&manual, LOCAL_COSMETICS_ID, "0.1.0").await;
+        assert!(!can_add_local_cosmetics(mods.path()).await);
+        let disabled = manual.with_extension("jar.disabled");
+        tokio::fs::rename(&manual, &disabled).await.unwrap();
+        assert!(!can_add_local_cosmetics(mods.path()).await);
+        tokio::fs::remove_file(&disabled).await.unwrap();
+        assert!(can_add_local_cosmetics(mods.path()).await);
+        tokio::fs::rename(&polyplus, polyplus.with_extension("jar.disabled"))
+            .await
+            .unwrap();
+        assert!(!can_add_local_cosmetics(mods.path()).await);
+    }
+
+    async fn write_mod(path: &Path, id: &str, version: &str) {
+        let manifest =
+            serde_json::to_vec(&serde_json::json!({ "id": id, "version": version })).unwrap();
+        let file = tokio::fs::File::create(path).await.unwrap();
+        let mut zip = async_zip::tokio::write::ZipFileWriter::with_tokio(file);
+        let entry = async_zip::ZipEntryBuilder::new(
+            "fabric.mod.json".into(),
+            async_zip::Compression::Stored,
+        );
+        zip.write_entry_whole(entry, &manifest).await.unwrap();
+        zip.close().await.unwrap();
     }
 
     #[test]

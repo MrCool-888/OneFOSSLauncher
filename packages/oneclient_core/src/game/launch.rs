@@ -541,6 +541,20 @@ async fn start(
             .send();
     }
 
+    if let Some(arg) = crate::game::fabric::local_cosmetics_argument(
+        &cluster,
+        &version.id,
+        loader_version_id,
+        &cwd,
+        &jvm_args,
+        &mc_args,
+    )
+    .await
+    {
+        tracing::debug!(cluster_id, "loading the bundled local cosmetics add-on");
+        jvm_args.push(arg);
+    }
+
     tracing::info!(
         cluster_id,
         java = %java.absolute_path,

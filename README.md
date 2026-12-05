@@ -4,7 +4,7 @@ An open-source Minecraft launcher with an upsell-free Wardrobe. OneFOSSLauncher 
 
 ## Download for Windows
 
-Get the Windows x64 download from [GitHub Releases](https://github.com/MrCool-888/OneFOSSLauncher/releases/latest). Run the Setup EXE when available. For the first release's ZIP, extract it and open `OneFOSSLauncher.exe`. Keep the included runtime DLLs alongside the executable.
+Download and run the Windows x64 Setup EXE from [GitHub Releases](https://github.com/MrCool-888/OneFOSSLauncher/releases/latest).
 
 The release build uses `%APPDATA%\Polyfrost\OneClientClean` for launcher settings by default. Minecraft data can be stored in a folder you choose during setup.
 
@@ -16,7 +16,9 @@ The release build uses `%APPDATA%\Polyfrost\OneClientClean` for launcher setting
 
 You can also manage Minecraft instances, import modpacks, and browse mods, resource packs, and shaders.
 
-To equip your own bundles in Minecraft on the seven bundled profiles, use [OneFOSS Local Cosmetics](local-cosmetics/README.md).
+## Local cosmetics in Minecraft
+
+Windows Setup includes the OneFOSS Local Cosmetics add-on. It loads automatically on the seven bundled profiles when PolyPlus 2.5.4 is enabled. In a Minecraft world, run `/polyplus local bundles` to find the folder for your cosmetic ZIPs. Your equipped bundles appear on your own Minecraft client. [Supported profiles and commands](local-cosmetics/README.md)
 
 ## Updates
 
@@ -42,14 +44,14 @@ On Windows, Cargo writes the executable to `target/release/oneclient_app.exe`. D
 
 ### Build a Windows Setup EXE
 
-After building the release executable, run these commands on Windows with PowerShell 7, Python, and the Visual C++ build tools installed.
+After building the release executable, run these commands on Windows with PowerShell 7, Python, JDK 25, and the Visual C++ build tools installed. Set `JAVA_HOME` to the JDK 25 directory or pass its path via `-JdkHome`.
 
 ```powershell
 cargo install cargo-packager --version 0.11.8 --locked
 pwsh -File distribution/windows/build-setup.ps1
 ```
 
-The versioned Setup EXE is written to `target/windows-setup/`. It installs for the current Windows user and includes the Visual C++ runtime. Pushing a version tag such as `v2.14.3` builds the same installer and attaches it to a GitHub release draft.
+The versioned Setup EXE is written to `target/windows-setup/`. It installs for the current Windows user and includes the Visual C++ runtime and the local cosmetics add-on. Pushing a version tag builds the same installer and attaches it to a GitHub release draft.
 
 ## Contributing
 

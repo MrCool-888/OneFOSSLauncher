@@ -1,7 +1,8 @@
 param(
     [string]$Application,
     [string]$Packager = 'cargo-packager',
-    [string]$CrtDirectory
+    [string]$CrtDirectory,
+    [string]$JdkHome = $env:JAVA_HOME
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,12 @@ $output = Join-Path $root 'target/windows-setup'
 $staging = Join-Path $output ([Guid]::NewGuid().ToString('N'))
 $crt = Join-Path $staging 'runtime'
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
+$localCosmetics = Join-Path $staging 'OneFOSSLocalCosmetics.jar'
+$cosmeticsArguments = @('--output', $localCosmetics)
+if ($JdkHome) { $cosmeticsArguments += @('--jdk-home', $JdkHome) }
+& python (Join-Path $root 'local-cosmetics/build.py') @cosmeticsArguments
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the local cosmetics add-on.' }
+
 $crtArguments = @('--arch', 'x64', '--stage-only', '--out-dir', $crt)
 if ($CrtDirectory) { $crtArguments += @('--crt-dir', $CrtDirectory) }
 & python (Join-Path $PSScriptRoot 'bundle-crt.py') @crtArguments
@@ -37,6 +44,7 @@ $resources = @(
     }
 )
 $resources += @(
+    @{ src = $localCosmetics; target = 'local-cosmetics/OneFOSSLocalCosmetics.jar' }
     @{ src = (Join-Path $root 'LICENSE'); target = 'LICENSE' }
     @{ src = (Join-Path $root 'ATTRIBUTION.md'); target = 'ATTRIBUTION.md' }
     @{ src = (Join-Path $root 'packages/oneclient_app/assets/fonts/Poppins/OFL.txt'); target = 'licenses/Poppins-OFL.txt' }

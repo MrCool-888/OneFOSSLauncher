@@ -4,14 +4,14 @@ This client-side Minecraft add-on equips local cosmetic bundles for your own cha
 
 ## Install
 
-Use the same add-on JAR with PolyPlus 2.5.4 on the seven bundled OneFOSSLauncher profiles.
+OneFOSSLauncher’s Windows Setup includes the add-on and loads it automatically on the seven bundled profiles with PolyPlus 2.5.4 enabled.
 
 | Minecraft | Loader |
 | --- | --- |
 | 1.8.9 | Ornithe |
 | 1.21.1, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3 | Fabric |
 
-Copy `OneFOSSLocalCosmetics-0.1.0.jar` into the profile’s `mods` folder alongside PolyPlus and its dependencies. Repeat for each profile where you want local cosmetics.
+For a manual installation, build the JAR below and copy `OneFOSSLocalCosmetics-0.1.0.jar` into the profile’s `mods` folder alongside PolyPlus and its dependencies. If you previously installed a copy, the launcher respects its enabled or disabled setting.
 
 ## Equip a local bundle
 
