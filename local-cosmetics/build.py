@@ -43,7 +43,7 @@ def dependency(cache, name, url, expected):
 def main():
     parser = argparse.ArgumentParser(description="Build and test the local cosmetics add-on.")
     parser.add_argument("--jdk-home", type=Path)
-    parser.add_argument("--output", type=Path, default=OUTPUT / "OneFOSSLocalCosmetics-0.1.0.jar")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "OneFOSSLocalCosmetics-0.1.1.jar")
     arguments = parser.parse_args()
     jdk_bin = arguments.jdk_home / "bin" if arguments.jdk_home else None
     executable_suffix = ".exe" if os.name == "nt" else ""

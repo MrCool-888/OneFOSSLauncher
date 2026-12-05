@@ -18,7 +18,7 @@ You can also manage Minecraft instances, import modpacks, and browse mods, resou
 
 ## Local cosmetics in Minecraft
 
-Windows Setup includes the OneFOSS Local Cosmetics add-on. It loads automatically on the seven bundled profiles when PolyPlus 2.5.4 is enabled. In a Minecraft world, run `/polyplus local bundles` to find the folder for your cosmetic ZIPs. Your equipped bundles appear on your own Minecraft client. [Supported profiles and commands](local-cosmetics/README.md)
+Windows Setup includes the OneFOSS Local Cosmetics add-on. It loads automatically on the seven bundled profiles with a supported PolyPlus version enabled. In a Minecraft world, run `/polyplus local bundles` to find the folder for your cosmetic ZIPs. Your equipped bundles appear on your own Minecraft client. [Supported profiles and commands](local-cosmetics/README.md)
 
 ## Updates
 

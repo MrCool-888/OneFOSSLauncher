@@ -9,7 +9,7 @@ const MODS_FOLDER_PROPERTY: &str = "fabric.modsFolder";
 const ADD_MODS_PROPERTY: &str = "fabric.addMods";
 const LOCAL_COSMETICS_ID: &str = "onefoss_local_cosmetics";
 const LOCAL_COSMETICS_JAR: &str = "local-cosmetics/OneFOSSLocalCosmetics.jar";
-const POLYPLUS_VERSION: &str = "2.5.4";
+const SUPPORTED_POLYPLUS_VERSIONS: &[&str] = &["2.5.4", "2.6.0", "2.6.1"];
 
 // version 0.15.0 is required for fabric.modsFolder to work
 const MIN_LOADER_VERSION: Version = Version(0, 15, 0);
@@ -169,9 +169,14 @@ async fn can_add_local_cosmetics(mods_dir: &Path) -> bool {
         };
         match candidate.id.as_str() {
             LOCAL_COSMETICS_ID => return false,
-            "polyplus" if disabled => {}
-            "polyplus" if candidate.version.as_deref() != Some(POLYPLUS_VERSION) => return false,
-            "polyplus" => found_polyplus = true,
+            "polyplus" if !disabled => {
+                if !SUPPORTED_POLYPLUS_VERSIONS
+                    .contains(&candidate.version.as_deref().unwrap_or(""))
+                {
+                    return false;
+                }
+                found_polyplus = true;
+            }
             _ => {}
         }
     }
@@ -309,7 +314,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(manifest["id"], LOCAL_COSMETICS_ID);
-        assert_eq!(manifest["depends"]["polyplus"], POLYPLUS_VERSION);
+        assert_eq!(
+            manifest["depends"]["polyplus"],
+            serde_json::json!(SUPPORTED_POLYPLUS_VERSIONS)
+        );
         let minimum = manifest["depends"]["fabricloader"]
             .as_str()
             .unwrap()
@@ -348,8 +356,10 @@ mod tests {
         assert!(!can_add_local_cosmetics(mods.path()).await);
         write_mod(&polyplus, "polyplus", "0.0.1").await;
         assert!(!can_add_local_cosmetics(mods.path()).await);
-        write_mod(&polyplus, "polyplus", POLYPLUS_VERSION).await;
-        assert!(can_add_local_cosmetics(mods.path()).await);
+        for version in SUPPORTED_POLYPLUS_VERSIONS {
+            write_mod(&polyplus, "polyplus", version).await;
+            assert!(can_add_local_cosmetics(mods.path()).await);
+        }
         write_mod(&manual, LOCAL_COSMETICS_ID, "0.1.0").await;
         assert!(!can_add_local_cosmetics(mods.path()).await);
         let disabled = manual.with_extension("jar.disabled");

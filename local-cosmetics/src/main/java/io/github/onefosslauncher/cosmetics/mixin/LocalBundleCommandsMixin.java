@@ -28,7 +28,7 @@ abstract class LocalBundleCommandsMixin {
             }
             callback.getReturnValue().then(local);
         } catch (ReflectiveOperationException error) {
-            throw new IllegalStateException("OneFOSS Local Cosmetics requires PolyPlus 2.5.4.", error);
+            throw new IllegalStateException("Could not register the PolyPlus local bundle commands.", error);
         }
     }
 }

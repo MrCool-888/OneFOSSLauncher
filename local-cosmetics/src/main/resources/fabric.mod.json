@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "onefoss_local_cosmetics",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "OneFOSS Local Cosmetics",
   "description": "Equip your own local cosmetic bundles on your Minecraft client.",
   "license": "GPL-3.0-only",
@@ -9,7 +9,7 @@
   "mixins": ["onefoss-local-cosmetics.mixins.json"],
   "depends": {
     "fabricloader": ">=0.16.0",
-    "polyplus": "2.5.4",
+    "polyplus": ["2.5.4", "2.6.0", "2.6.1"],
     "minecraft": ["1.8.9", "1.21.1", "1.21.10", "1.21.11", "26.1.2", "26.2", "26.3"]
   }
 }
