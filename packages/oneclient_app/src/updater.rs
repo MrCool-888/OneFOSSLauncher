@@ -142,9 +142,12 @@ fn can_self_update() -> bool {
 }
 
 fn check_for_update() -> anyhow::Result<Option<Update>> {
+    let Some(endpoint) = UPDATER_ENDPOINT else {
+        return Ok(None);
+    };
     let current: cargo_packager_updater::semver::Version = env!("CARGO_PKG_VERSION").parse()?;
     let config = Config {
-        endpoints: vec![UPDATER_ENDPOINT.parse()?],
+        endpoints: vec![endpoint.parse()?],
         pubkey: UPDATER_PUBKEY.into(),
         // The NSIS installer recreates the desktop and start menu shortcuts on every passive
         // install unless told not to, which brings back a shortcut the user deleted

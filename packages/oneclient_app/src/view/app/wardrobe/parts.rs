@@ -88,40 +88,23 @@ pub(super) struct Rename {
     pub on_save: EventHandler<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum BadgeStyle {
-    New,
-    Sale,
-    Accent,
-}
-
 #[derive(Clone, PartialEq)]
 pub(super) struct Badge {
     pub label: String,
-    pub style: BadgeStyle,
     pub icon: Option<IconType>,
 }
 
 impl Badge {
     pub fn favorite() -> Self {
-        Self::text(t("oneclient.wardrobe.badge.favourite"), BadgeStyle::Accent)
-    }
-
-    pub fn text(label: impl Into<String>, style: BadgeStyle) -> Self {
         Self {
-            label: label.into(),
-            style,
+            label: t("oneclient.wardrobe.badge.favourite").into(),
             icon: None,
         }
     }
 }
 
 fn badge_tab(badge: &Badge) -> Element {
-    let (background, color) = match badge.style {
-        BadgeStyle::New => (colors::success(), colors::fg_primary()),
-        BadgeStyle::Sale => (colors::fg_primary(), colors::page()),
-        BadgeStyle::Accent => (colors::brand(), colors::on_brand()),
-    };
+    let color = colors::on_brand();
     rect()
         .horizontal()
         .min_width(Size::px(if badge.label.is_empty() { 40. } else { 81. }))
@@ -130,7 +113,7 @@ fn badge_tab(badge: &Badge) -> Element {
         .center()
         .spacing(4.)
         .corner_radius(CornerRadius::new(0., 0., rounded_px(7.), rounded_px(7.)))
-        .background(background)
+        .background(colors::brand())
         .maybe_child(
             badge
                 .icon
@@ -160,55 +143,6 @@ pub(super) fn detail_text(text: impl Into<String>) -> Element {
 
 pub(super) fn money(amount: f32) -> String {
     format!("${amount:.2}")
-}
-
-pub(super) fn price_label(
-    base: Option<f32>,
-    final_price: Option<f32>,
-    discounted: bool,
-) -> Element {
-    let row = rect()
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .spacing(4.);
-    let row = match final_price {
-        None => row.child(
-            label()
-                .text("—")
-                .font_size(text_size(14.))
-                .color(colors::fg_secondary()),
-        ),
-        Some(price) if price <= 0. => row.child(
-            label()
-                .text(t("oneclient.wardrobe.price.free"))
-                .font_size(text_size(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .color(colors::success()),
-        ),
-        Some(price) if discounted && base.is_some() => row
-            .child(
-                label()
-                    .text(money(base.unwrap_or_default()))
-                    .font_size(text_size(10.))
-                    .text_decoration(TextDecoration::LineThrough)
-                    .color(colors::fg_secondary()),
-            )
-            .child(
-                label()
-                    .text(money(price))
-                    .font_size(text_size(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .color(colors::success()),
-            ),
-        Some(price) => row.child(
-            label()
-                .text(money(price))
-                .font_size(text_size(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .color(colors::fg_primary()),
-        ),
-    };
-    row.into_element()
 }
 
 #[derive(Clone, PartialEq)]
@@ -922,24 +856,6 @@ pub(super) fn divider(text: &str) -> Element {
                 .color(colors::fg_secondary()),
         )
         .child(line())
-        .into_element()
-}
-
-/// Quiet left-aligned label that starts the store half of a category
-pub(super) fn store_label(text: &'static str) -> Element {
-    rect()
-        .horizontal()
-        .width(Size::fill())
-        .height(Size::fill())
-        .cross_align(Alignment::End)
-        .child(
-            label()
-                .text(text)
-                .max_lines(1)
-                .font_size(text_size(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .color(colors::fg_secondary()),
-        )
         .into_element()
 }
 

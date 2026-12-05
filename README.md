@@ -9,7 +9,13 @@ OneClient is a Minecraft client featuring fully 100% open-source components, off
 
 </div>
 
-## Installing
+## OneClient Clean
+
+This fork removes launcher storefront promotions and checkout. Open **Wardrobe → Catalog** to preview public cosmetics. **Wardrobe → Cosmetics** equips items from your Minecraft and Poly+ inventories.
+
+Run the fork from source with `cargo run --locked -p oneclient_app`. OneClient Clean uses a separate data directory and URL scheme and keeps its builds separate from upstream updates.
+
+## Installing upstream OneClient
 
 You can install the latest release of OneClient from our website: [https://polyfrost.org/projects/oneclient](https://polyfrost.org/projects/oneclient)
 as well as our [GitHub releases](https://github.com/Polyfrost/OneLauncher/releases/latest).

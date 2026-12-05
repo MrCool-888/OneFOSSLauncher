@@ -1,43 +1,41 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::Duration;
 
 use freya::animation::*;
 use freya::prelude::*;
 use freya::query::{MutationStateData, QueryCapability, UseQuery};
 use oneclient_mc::{MojangCape, MojangFullPlayerProfile};
 use oneclient_polyplus::api::{
-    self, BodySlot, BundleInfo, CosmeticGroup, CosmeticType, CosmeticVariant, EmoteInfo, GroupKey,
-    OutfitInfo, OutfitList, PlayerCosmetics, SkinInfo, SkinList, SkinModel, StoreItem,
-    StoreVariant, texture_hash,
+    self, BodySlot, CosmeticGroup, CosmeticType, CosmeticVariant, EmoteInfo, GroupKey, OutfitInfo,
+    OutfitList, PlayerCosmetics, SkinInfo, SkinList, SkinModel, StoreItem, StoreVariant,
+    texture_hash,
 };
 use oneclient_polyplus::colors::SavedColors;
 use uuid::Uuid;
 
 use super::parts::{
-    AnchorChip, BACK_YAW, Badge, BadgeStyle, CAPE_ZOOM, CARD_CHROME, CARD_WIDTH, CapeSource,
-    CoverThumb, FRONT_YAW, GRID_GAP, InfoHeading, LookThumb, MenuAction, Rename, SectionChip,
-    Swatch, WardrobeCard, detail_text, divider, library_intro, notice, price_label, store_label,
+    AnchorChip, BACK_YAW, Badge, CAPE_ZOOM, CARD_CHROME, CARD_WIDTH, CapeSource, CoverThumb,
+    FRONT_YAW, GRID_GAP, InfoHeading, LookThumb, MenuAction, Rename, SectionChip, Swatch,
+    WardrobeCard, detail_text, divider, library_intro, notice,
 };
 use super::preview::{HistoryList, RightColumn};
 use crate::components::{
-    Button, Dropdown, Icon, IconType, ScrollArea, ScrollAreaCtx, Spinner, TextInput,
-    centered_spinner,
+    Button, Dropdown, Icon, IconType, ScrollArea, ScrollAreaCtx, TextInput, centered_spinner,
 };
 use crate::hooks::wardrobe::{
     CosmeticBundleKeys as BundleKeys, MojangLookQuery, OutfitsQuery, PlusCosmeticsQuery,
     SkinsQuery, StoreData, StoreQuery, UseWardrobeAction, WardrobeAction, active_cape, active_skin,
-    invalidate_wardrobe_queries, plus_message, use_mojang_look, use_outfits, use_plus_cosmetics,
-    use_saved_colors, use_skin_library, use_store, use_store_suggestions, use_wardrobe_action,
+    invalidate_wardrobe_queries, use_mojang_look, use_outfits, use_plus_cosmetics,
+    use_saved_colors, use_skin_library, use_store, use_wardrobe_action,
 };
 use crate::hooks::{
     mutation_is_running, query_error, query_is_loading, settled_or_loading, try_default_account,
-    use_current_account, use_debounced, use_overlay_claim_when,
+    use_current_account,
 };
 use crate::i18n::{t, tf};
-use crate::theme::{colors, rounded, text_size};
-use crate::ui::{border_all_color, centered_note};
+use crate::theme::{colors, text_size};
+use crate::ui::centered_note;
 use crate::view::app::cluster::{confirm_dialog, dialog};
 
 const RIGHT_COLUMN_MIN_WIDTH: f32 = 320.;
@@ -83,11 +81,12 @@ pub(super) const BACK_VIEW_TYPES: [CosmeticType; 3] = [
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Section {
     Cosmetics,
+    Catalog,
     Outfits,
     Skins,
 }
 
-fn section_tabs() -> [(Section, &'static str, IconType); 3] {
+fn section_tabs() -> [(Section, &'static str, IconType); 4] {
     [
         (
             Section::Cosmetics,
@@ -104,6 +103,11 @@ fn section_tabs() -> [(Section, &'static str, IconType); 3] {
             t("oneclient.wardrobe.section.skins"),
             IconType::Brush01,
         ),
+        (
+            Section::Catalog,
+            t("oneclient.wardrobe.section.catalog"),
+            IconType::Eye,
+        ),
     ]
 }
 
@@ -111,8 +115,6 @@ fn section_tabs() -> [(Section, &'static str, IconType); 3] {
 pub(super) enum Sort {
     Popular,
     Newest,
-    PriceLow,
-    PriceHigh,
     Name,
 }
 
@@ -121,53 +123,21 @@ impl Sort {
         match self {
             Self::Popular => t("oneclient.wardrobe.sort.popular"),
             Self::Newest => t("oneclient.wardrobe.sort.newest"),
-            Self::PriceLow => t("oneclient.wardrobe.sort.price_low"),
-            Self::PriceHigh => t("oneclient.wardrobe.sort.price_high"),
             Self::Name => t("oneclient.wardrobe.sort.name"),
         }
     }
 
-    const ALL: [Sort; 5] = [
-        Self::Popular,
-        Self::Newest,
-        Self::PriceLow,
-        Self::PriceHigh,
-        Self::Name,
-    ];
+    const ALL: [Sort; 3] = [Self::Popular, Self::Newest, Self::Name];
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Selection {
     MojangCape(String),
     Owned(GroupKey),
-    Shop(i32),
-    Bundle(i32),
+    Catalog(i32),
     Emote(i32),
     Outfit(i32),
     Skin(i32),
-}
-
-#[derive(Clone, PartialEq, Debug)]
-pub(super) struct CartEntry {
-    pub key: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub base_price: Option<f32>,
-    pub final_price: Option<f32>,
-    pub discount_percent: Option<i32>,
-    pub cosmetic: i32,
-    pub product_id: String,
-    pub cover_asset_id: Option<i32>,
-}
-
-impl CartEntry {
-    pub fn discounted(&self) -> bool {
-        self.discount_percent.unwrap_or(0) > 0 && self.final_price.unwrap_or(0.) > 0.
-    }
-}
-
-pub(super) fn cart_key(variant: i32) -> String {
-    format!("cosmetic-{variant}")
 }
 
 #[derive(Clone, PartialEq)]
@@ -193,22 +163,6 @@ pub(super) struct WardrobeData {
     pub query: String,
     pub variant_picks: HashMap<GroupKey, Pick>,
     pub store_picks: HashMap<i32, i32>,
-    pub cart_keys: Vec<String>,
-    pub owned: HashSet<i32>,
-}
-
-fn owned_set(plus: Option<&PlayerCosmetics>) -> HashSet<i32> {
-    let mut ids: HashSet<i32> = plus
-        .iter()
-        .flat_map(|plus| plus.cosmetics.iter())
-        .flat_map(|group| group.variants.iter().map(|variant| variant.id))
-        .collect();
-    ids.extend(
-        plus.iter()
-            .flat_map(|plus| plus.emotes.iter())
-            .map(|emote| emote.id),
-    );
-    ids
 }
 
 impl WardrobeData {
@@ -233,10 +187,6 @@ impl WardrobeData {
         self.plus
             .as_ref()
             .map_or(&[], |plus| plus.emotes.as_slice())
-    }
-
-    pub fn owned_ids(&self) -> &HashSet<i32> {
-        &self.owned
     }
 
     pub fn group(&self, key: GroupKey) -> Option<&CosmeticGroup> {
@@ -311,13 +261,11 @@ impl WardrobeData {
             .or_else(|| group.variants.first())
     }
 
-    pub fn shop_variant(&self, item: &StoreItem) -> StoreVariant {
+    pub fn catalog_variant(&self, item: &StoreItem) -> StoreVariant {
         let variants = item.ui_variants();
-        let owned = self.owned_ids();
         self.store_picks
             .get(&item.id)
             .and_then(|id| variants.iter().find(|variant| variant.id == *id))
-            .or_else(|| variants.iter().find(|variant| !owned.contains(&variant.id)))
             .or_else(|| variants.first())
             .cloned()
             .unwrap_or(StoreVariant {
@@ -331,21 +279,14 @@ impl WardrobeData {
             })
     }
 
-    pub fn fully_owned(&self, item: &StoreItem) -> bool {
-        let owned = self.owned_ids();
-        item.ui_variants()
-            .iter()
-            .all(|variant| owned.contains(&variant.id))
-    }
-
-    pub fn shop(&self, kind: CosmeticType) -> Vec<StoreItem> {
+    fn catalog_items(&self, kind: CosmeticType) -> Vec<StoreItem> {
         let items: Vec<StoreItem> = self
             .store
             .as_ref()
             .map(|store| store.of_type(kind).to_vec())
             .unwrap_or_default()
             .into_iter()
-            .filter(|item| !self.fully_owned(item) && self.matches(&item.name))
+            .filter(|item| self.matches(&item.name))
             .collect();
         self.sorted(items)
     }
@@ -354,16 +295,6 @@ impl WardrobeData {
         match self.sort {
             Sort::Popular => {}
             Sort::Newest => items.sort_by(|a, b| b.created_at.cmp(&a.created_at)),
-            Sort::PriceLow => items.sort_by(|a, b| {
-                a.final_price()
-                    .unwrap_or(0.)
-                    .total_cmp(&b.final_price().unwrap_or(0.))
-            }),
-            Sort::PriceHigh => items.sort_by(|a, b| {
-                b.final_price()
-                    .unwrap_or(0.)
-                    .total_cmp(&a.final_price().unwrap_or(0.))
-            }),
             Sort::Name => items.sort_by_key(|item| item.name.to_lowercase()),
         }
         items
@@ -371,12 +302,6 @@ impl WardrobeData {
 
     pub fn store_item(&self, id: i32) -> Option<&StoreItem> {
         self.store.as_ref().and_then(|store| store.find(id))
-    }
-
-    pub fn bundle(&self, id: i32) -> Option<&BundleInfo> {
-        self.store
-            .as_ref()
-            .and_then(|store| store.bundles.iter().find(|bundle| bundle.id == id))
     }
 
     pub fn cover_for_variant(&self, variant: i32) -> Option<String> {
@@ -558,21 +483,6 @@ pub(super) fn variant_label(variant: &StoreVariant, item: &StoreItem) -> String 
         .unwrap_or_else(|| item.name.clone())
 }
 
-pub(super) fn cart_name(item: &StoreItem, variant: &StoreVariant) -> String {
-    let name = variant_label(variant, item);
-    if item.ui_variants().len() > 1 && !name.eq_ignore_ascii_case(&item.name) {
-        format!("{} - {name}", item.name)
-    } else {
-        item.name.clone()
-    }
-}
-
-pub(super) fn is_new(created_at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(created_at).is_ok_and(|created| {
-        chrono::Utc::now().signed_duration_since(created) < chrono::TimeDelta::days(7)
-    })
-}
-
 /// A pet by itself, since the game doesn't attach it to the player
 pub(super) fn pet_thumbnail(
     data: &WardrobeData,
@@ -594,7 +504,7 @@ pub(super) fn pet_thumbnail(
     .into_element()
 }
 
-pub(super) fn shop_thumbnail(
+pub(super) fn catalog_thumbnail(
     data: &WardrobeData,
     item: &StoreItem,
     variant: &StoreVariant,
@@ -882,62 +792,6 @@ pub(super) fn perform_then(
     });
 }
 
-pub(super) fn add_to_cart(
-    already_owned: bool,
-    mut cart: State<Vec<CartEntry>>,
-    mut status: State<Option<String>>,
-    item: &StoreItem,
-    variant: &StoreVariant,
-) {
-    let key = cart_key(variant.id);
-    let name = cart_name(item, variant);
-    if already_owned {
-        status.set(Some(tf("oneclient.wardrobe.cart.already_owned", &[&name])));
-        return;
-    }
-    if cart.read().iter().any(|entry| entry.key == key) {
-        status.set(Some(tf(
-            "oneclient.wardrobe.cart.already_in_cart",
-            &[&name],
-        )));
-        return;
-    }
-    status.set(Some(tf("oneclient.wardrobe.cart.adding", &[&name])));
-    let description = item.description.clone();
-    let base_price = item.base_price;
-    let final_price = item.final_price();
-    let discount_percent = item.discount_percent();
-    let cover_asset_id = variant.cover_asset_id.or(item.cover_asset_id);
-    let variant_id = variant.id;
-    spawn_in_window(async move {
-        let message = match api::store_product_id(variant_id).await {
-            Ok(Some(product_id)) => {
-                if cart
-                    .try_peek()
-                    .is_some_and(|entries| entries.iter().all(|entry| entry.key != key))
-                    && let Some(mut entries) = cart.try_write()
-                {
-                    entries.push(CartEntry {
-                        key,
-                        name: name.clone(),
-                        description,
-                        base_price,
-                        final_price,
-                        discount_percent,
-                        cosmetic: variant_id,
-                        product_id,
-                        cover_asset_id,
-                    });
-                }
-                tf("oneclient.wardrobe.cart.added", &[&name])
-            }
-            Ok(None) => tf("oneclient.wardrobe.not_purchasable", &[&name]),
-            Err(err) => plus_message(err),
-        };
-        report(status, message);
-    });
-}
-
 #[derive(PartialEq)]
 pub struct Wardrobe;
 
@@ -973,8 +827,6 @@ pub(super) struct Shared {
     pub selection: State<Option<Selection>>,
     pub trying_on: State<bool>,
     pub adding_skin: State<bool>,
-    pub show_cart: State<bool>,
-    pub cart: State<Vec<CartEntry>>,
     pub variant_picks: State<HashMap<GroupKey, Pick>>,
     pub store_picks: State<HashMap<i32, i32>>,
     pub status: State<Option<String>>,
@@ -987,8 +839,6 @@ impl PartialEq for Shared {
         self.selection == other.selection
             && self.trying_on == other.trying_on
             && self.adding_skin == other.adding_skin
-            && self.show_cart == other.show_cart
-            && self.cart == other.cart
             && self.variant_picks == other.variant_picks
             && self.store_picks == other.store_picks
             && self.status == other.status
@@ -1020,12 +870,14 @@ fn settled_error<Q: QueryCapability<Err = String>>(query: &UseQuery<Q>) -> Optio
 }
 
 impl WardrobeQueries {
-    fn error(&self) -> Option<String> {
+    fn error(&self, section: Section) -> Option<String> {
+        if section == Section::Catalog {
+            return settled_error(&self.store);
+        }
         settled_error(&self.look)
             .or_else(|| settled_error(&self.plus))
             .or_else(|| settled_error(&self.outfits))
             .or_else(|| settled_error(&self.skins))
-            .or_else(|| settled_error(&self.store))
     }
 }
 
@@ -1066,8 +918,6 @@ impl Component for WardrobeBody {
             selection: use_state(|| None::<Selection>),
             trying_on: use_state(|| false),
             adding_skin: use_state(|| false),
-            show_cart: use_state(|| false),
-            cart: use_state(Vec::<CartEntry>::new),
             variant_picks: use_state(HashMap::<GroupKey, Pick>::new),
             store_picks: use_state(HashMap::<i32, i32>::new),
             status: use_state(|| None::<String>),
@@ -1092,7 +942,6 @@ impl Component for WardrobeBody {
                 .is_some_and(|skin| skin.variant == oneclient_mc::SkinVariant::Slim),
             look,
             look_error: query_error(&look_query),
-            owned: owned_set(plus.as_ref()),
             plus,
             plus_error: query_error(&plus_query),
             colors: settled_or_loading(&colors_query),
@@ -1109,32 +958,9 @@ impl Component for WardrobeBody {
             query: query.read().clone(),
             variant_picks: shared.variant_picks.read().clone(),
             store_picks: shared.store_picks.read().clone(),
-            cart_keys: shared
-                .cart
-                .read()
-                .iter()
-                .map(|entry| entry.key.clone())
-                .collect(),
         };
 
-        let mut owned_ids: Vec<i32> = data.owned.iter().copied().collect();
-        owned_ids.sort_unstable();
-        let mut pruned_cart = shared.cart;
-        use_side_effect_with_deps(&owned_ids, move |owned: &Vec<i32>| {
-            let stale = pruned_cart
-                .peek()
-                .iter()
-                .any(|entry| owned.binary_search(&entry.cosmetic).is_ok());
-            if stale {
-                pruned_cart
-                    .write()
-                    .retain(|entry| owned.binary_search(&entry.cosmetic).is_err());
-            }
-        });
-
-        let loading = query_is_loading(&look_query)
-            || query_is_loading(&plus_query)
-            || query_is_loading(&store_query);
+        let loading = query_is_loading(&look_query) || query_is_loading(&plus_query);
         let reveal = use_animation_with_dependencies(&loading, |conf, _| {
             conf.on_creation(OnCreation::Run);
             conf.on_change(OnChange::Rerun);
@@ -1147,10 +973,9 @@ impl Component for WardrobeBody {
             return centered_spinner(t("oneclient.wardrobe.page.loading"));
         }
 
-        let current_section = if data.plus_available() {
-            *section.read()
-        } else {
-            Section::Cosmetics
+        let current_section = match *section.read() {
+            Section::Outfits | Section::Skins if !data.plus_available() => Section::Cosmetics,
+            section => section,
         };
         let history = *show_history.read() && data.plus_available();
         let ctx = GridCtx {
@@ -1162,11 +987,13 @@ impl Component for WardrobeBody {
         } else {
             match current_section {
                 Section::Cosmetics => cosmetics_content(&ctx),
+                Section::Catalog => catalog_content(&ctx, query_is_loading(&store_query)),
                 Section::Outfits => outfits_content(&ctx),
                 Section::Skins => skins_content(&ctx),
             }
         };
         if !history
+            && current_section != Section::Catalog
             && data.plus.is_some()
             && let Some(error) = &data.plus_error
         {
@@ -1289,13 +1116,14 @@ impl Component for WardrobeBody {
                                     .font_weight(FontWeight::SEMI_BOLD)
                                     .color(colors::fg_primary()),
                             )
-                            .child(StoreSearch {
-                                data: data.clone(),
-                                query,
-                                shared,
-                                suggest: data.plus_available()
-                                    && current_section == Section::Cosmetics,
-                            })
+                            .child(
+                                TextInput::new(query)
+                                    .search()
+                                    .clearable()
+                                    .placeholder(t("oneclient.wardrobe.search"))
+                                    .width(Size::px(SEARCH_WIDTH))
+                                    .height(Size::px(SEARCH_HEIGHT)),
+                            )
                             .maybe_child(
                                 data.plus_available()
                                     .then(|| RedeemGiftCode { account, shared }),
@@ -1342,146 +1170,6 @@ impl Component for WardrobeBody {
 
 const SEARCH_WIDTH: f32 = 260.;
 const SEARCH_HEIGHT: f32 = 34.;
-const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// The search box, plus a live dropdown of store matches while typing on the
-/// cosmetics tab. The grid below still filters by the same text.
-#[derive(PartialEq)]
-struct StoreSearch {
-    data: WardrobeData,
-    query: State<String>,
-    shared: Shared,
-    suggest: bool,
-}
-
-impl Component for StoreSearch {
-    fn render(&self) -> impl IntoElement {
-        let query = self.query;
-        let text = query.read().trim().to_string();
-        let settled = use_debounced(text.clone(), SEARCH_DEBOUNCE);
-        let settled = settled.read().clone();
-        let suggestions = use_store_suggestions(if self.suggest { &settled } else { "" });
-        let mut open = use_state(|| false);
-        let mut input_area = use_state(|| None::<Area>);
-        let mut panel_area = use_state(|| None::<Area>);
-
-        use_side_effect_with_deps(&text, move |text: &String| {
-            open.set_if_modified(!text.is_empty());
-        });
-        let showing = self.suggest && *open.read() && !text.is_empty();
-        use_overlay_claim_when(showing);
-
-        let on_global_pointer_up = move |e: Event<PointerEventData>| {
-            let point = e.global_location();
-            let point = (point.x as f32, point.y as f32).into();
-            let inside = |area: Option<Area>| area.is_some_and(|area| area.contains(point));
-            if !inside(*input_area.peek()) && !inside(*panel_area.peek()) {
-                open.set_if_modified(false);
-            }
-        };
-
-        let panel = showing.then(|| {
-            let mut rows = rect().vertical().width(Size::fill()).spacing(2.);
-            let searching = text != settled || query_is_loading(&suggestions);
-            let results = settled_or_loading(&suggestions).unwrap_or_default();
-            if searching && results.is_empty() {
-                rows = rows.child(search_note(
-                    Some(Spinner::new(14.).into_element()),
-                    t("oneclient.wardrobe.search.searching").to_string(),
-                ));
-            } else if let Some(error) = query_error(&suggestions).filter(|_| results.is_empty()) {
-                rows = rows.child(search_note(None, error));
-            } else if results.is_empty() {
-                rows = rows.child(search_note(
-                    None,
-                    tf("oneclient.wardrobe.search.no_results", &[&text]),
-                ));
-            } else {
-                let ctx = GridCtx {
-                    data: &self.data,
-                    shared: self.shared,
-                };
-                for item in results {
-                    let select = ctx.select(suggestion_selection(&self.data, item.id));
-                    rows = rows.child(SuggestionRow {
-                        item,
-                        on_press: EventHandler::new(move |()| {
-                            open.set(false);
-                            select.call(());
-                        }),
-                    });
-                }
-                rows = rows.child(
-                    rect()
-                        .width(Size::fill())
-                        .padding(Gaps::new(8., 10., 6., 10.))
-                        .cursor(CursorIcon::Pointer)
-                        .a11y_role(AccessibilityRole::Button)
-                        .on_press(move |_| open.set(false))
-                        .child(
-                            label()
-                                .text(tf("oneclient.wardrobe.search.see_all", &[&text]))
-                                .max_lines(1)
-                                .text_overflow(TextOverflow::Ellipsis)
-                                .font_size(text_size(12.))
-                                .color(colors::fg_secondary()),
-                        ),
-                );
-            }
-            rect().width(Size::px(0.)).height(Size::px(0.)).child(
-                rect()
-                    .layer(Layer::Overlay)
-                    .width(Size::px(SEARCH_WIDTH))
-                    .margin(Gaps::new(4., 0., 0., 0.))
-                    .padding(4.)
-                    .corner_radius(rounded(8.))
-                    .border(border_all_color(1., colors::component_border()))
-                    .background(colors::page_elevated())
-                    .on_sized(move |e: Event<SizedEventData>| {
-                        panel_area.set_if_modified(Some(e.area));
-                    })
-                    .child(rows),
-            )
-        });
-
-        rect()
-            .width(Size::px(SEARCH_WIDTH))
-            .on_global_pointer_up(on_global_pointer_up)
-            .on_global_key_down(move |e: Event<KeyboardEventData>| {
-                if e.key == Key::Named(NamedKey::Escape) {
-                    open.set_if_modified(false);
-                }
-            })
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .on_sized(move |e: Event<SizedEventData>| {
-                        input_area.set_if_modified(Some(e.area));
-                    })
-                    .on_press(move |_| {
-                        if !query.peek().trim().is_empty() {
-                            open.set_if_modified(true);
-                        }
-                    })
-                    .child(
-                        TextInput::new(query)
-                            .search()
-                            .clearable()
-                            .placeholder(t("oneclient.wardrobe.search"))
-                            .width(Size::fill())
-                            .height(Size::px(SEARCH_HEIGHT))
-                            .on_submit(move |_| open.set(false))
-                            .leading(
-                                Icon::new(IconType::SearchMd)
-                                    .size(14.)
-                                    .color(colors::fg_secondary())
-                                    .into_element(),
-                            ),
-                    ),
-            )
-            .maybe_child(panel)
-    }
-}
 
 #[derive(PartialEq)]
 struct RedeemGiftCode {
@@ -1591,105 +1279,12 @@ impl Component for RedeemGiftCode {
     }
 }
 
-/// Owned items open as owned so the preview offers equip instead of buy
-fn suggestion_selection(data: &WardrobeData, id: i32) -> Selection {
-    if data.emotes().iter().any(|emote| emote.id == id) {
-        Selection::Emote(id)
-    } else if let Some((group, _)) = data.variant(id) {
-        Selection::Owned(group.key())
-    } else {
-        Selection::Shop(id)
-    }
-}
-
-fn search_note(leading: Option<Element>, text: String) -> Element {
-    rect()
-        .horizontal()
-        .width(Size::fill())
-        .padding(Gaps::new_symmetric(10., 10.))
-        .cross_align(Alignment::Center)
-        .spacing(8.)
-        .maybe_child(leading)
-        .child(
-            label()
-                .text(text)
-                .max_lines(1)
-                .text_overflow(TextOverflow::Ellipsis)
-                .font_size(text_size(13.))
-                .color(colors::fg_secondary()),
-        )
-        .into_element()
-}
-
-#[derive(PartialEq)]
-struct SuggestionRow {
-    item: api::StoreSuggestion,
-    on_press: EventHandler<()>,
-}
-
-impl Component for SuggestionRow {
-    fn render(&self) -> impl IntoElement {
-        let mut hovered = use_state(|| false);
-        let on_press = self.on_press.clone();
-        rect()
-            .horizontal()
-            .width(Size::fill())
-            .padding(6.)
-            .spacing(10.)
-            .cross_align(Alignment::Center)
-            .corner_radius(rounded(6.))
-            .background(if *hovered.read() {
-                colors::ghost_overlay_hover()
-            } else {
-                Color::TRANSPARENT
-            })
-            .cursor(CursorIcon::Pointer)
-            .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(self.item.name.clone())
-            .on_pointer_enter(move |_| hovered.set(true))
-            .on_pointer_leave(move |_| hovered.set(false))
-            .on_press(move |_| on_press.call(()))
-            .child(
-                rect()
-                    .width(Size::px(36.))
-                    .height(Size::px(36.))
-                    .corner_radius(rounded(5.))
-                    .background(colors::page())
-                    .overflow(Overflow::Clip)
-                    .child(CoverThumb {
-                        url: self.item.cover_asset_id.map(api::asset_url),
-                    }),
-            )
-            .child(
-                rect()
-                    .vertical()
-                    .width(Size::flex(1.0))
-                    .spacing(2.)
-                    .child(
-                        label()
-                            .text(self.item.name.clone())
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
-                            .font_size(text_size(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .color(colors::fg_primary()),
-                    )
-                    .child(
-                        label()
-                            .text(type_label(self.item.kind))
-                            .max_lines(1)
-                            .font_size(text_size(11.))
-                            .color(colors::fg_secondary()),
-                    ),
-            )
-    }
-}
-
 fn section_key(section: Section, history: bool) -> u64 {
     let base = match section {
         Section::Cosmetics => 1,
         Section::Outfits => 2,
         Section::Skins => 3,
+        Section::Catalog => 4,
     };
     if history { base + 10 } else { base }
 }
@@ -1778,16 +1373,11 @@ impl Header {
             queries,
         } = self;
         let mut adding_skin = shared.adding_skin;
-        let mut show_cart = shared.show_cart;
-        let store_enabled = data.plus_available();
-        let history = *show_history.read() && store_enabled;
-        let sections: Vec<(Section, &str, IconType)> = if store_enabled {
-            section_tabs().to_vec()
-        } else {
-            vec![section_tabs()[0]]
-        };
+        let mut selection = shared.selection;
+        let plus_available = data.plus_available();
+        let history = *show_history.read() && plus_available;
 
-        // Scrolls instead of squashing when the sort and cart controls crowd narrow windows
+        // Keep the section tabs reachable in narrow windows.
         let mut chips = ScrollView::new()
             .direction(Direction::Horizontal)
             .show_scrollbar(false)
@@ -1795,12 +1385,18 @@ impl Header {
             .width(Size::flex(1.0))
             .height(Size::px(33.))
             .spacing(8.);
-        for (target, text, icon) in sections {
+        for (target, text, icon) in section_tabs() {
+            if !plus_available && matches!(target, Section::Outfits | Section::Skins) {
+                continue;
+            }
             chips = chips.child(SectionChip {
                 text,
                 icon,
                 selected: current == target && !history,
                 on_press: EventHandler::new(move |()| {
+                    if (current == Section::Catalog) != (target == Section::Catalog) {
+                        selection.set(None);
+                    }
                     section.set(target);
                     show_history.set(false);
                     adding_skin.set(false);
@@ -1811,7 +1407,6 @@ impl Header {
             });
         }
 
-        let cart_size = shared.cart.read().len();
         let sort_labels: Vec<String> = Sort::ALL
             .iter()
             .map(|sort| sort.label().to_string())
@@ -1826,24 +1421,22 @@ impl Header {
             .cross_align(Alignment::Center)
             .spacing(8.)
             .child(chips)
-            .maybe_child(
-                (store_enabled && !history && current == Section::Cosmetics).then(|| {
-                    Dropdown::new(sort_selected, sort_labels)
-                        .width(Size::px(132.))
-                        .height(Size::px(30.))
-                        .leading(
-                            Icon::new(IconType::Sliders04)
-                                .size(13.)
-                                .color(colors::fg_secondary()),
-                        )
-                        .on_select(move |idx: usize| {
-                            if let Some(picked) = Sort::ALL.get(idx) {
-                                sort.set(*picked);
-                            }
-                        })
-                }),
-            )
-            .maybe_child(store_enabled.then(|| {
+            .maybe_child((!history && current == Section::Catalog).then(|| {
+                Dropdown::new(sort_selected, sort_labels)
+                    .width(Size::px(132.))
+                    .height(Size::px(30.))
+                    .leading(
+                        Icon::new(IconType::Sliders04)
+                            .size(13.)
+                            .color(colors::fg_secondary()),
+                    )
+                    .on_select(move |idx: usize| {
+                        if let Some(picked) = Sort::ALL.get(idx) {
+                            sort.set(*picked);
+                        }
+                    })
+            }))
+            .maybe_child(plus_available.then(|| {
                 Button::new()
                     .secondary()
                     .icon()
@@ -1886,7 +1479,7 @@ impl Header {
                             drop(refreshing);
                             report(
                                 status,
-                                match queries.error() {
+                                match queries.error(current) {
                                     Some(error) => {
                                         tf("oneclient.wardrobe.refresh.failed", &[&error])
                                     }
@@ -1896,16 +1489,7 @@ impl Header {
                         });
                     })
                     .child(Icon::new(IconType::RefreshCw01).size(14.)),
-            )
-            .maybe_child(store_enabled.then(|| {
-                Button::new()
-                    .primary()
-                    .on_press(move |_| {
-                        let open = !*show_cart.read();
-                        show_cart.set(open);
-                    })
-                    .text(tf("oneclient.wardrobe.cart.button", &[&cart_size]))
-            }));
+            );
 
         let left = if history {
             rect()
@@ -1922,7 +1506,7 @@ impl Header {
             rect()
                 .width(Size::flex(1.0))
                 .child(
-                    // Popular, New, Bundles and Emotes push the chips past narrow windows
+                    // Cosmetic category chips scroll in narrow windows.
                     ScrollView::new()
                         .direction(Direction::Horizontal)
                         .show_scrollbar(false)
@@ -1957,7 +1541,6 @@ impl Header {
 }
 
 const ANCHOR_HEIGHT: f32 = 24.;
-const STORE_LABEL_HEIGHT: f32 = 18.;
 const HEADING_HEIGHT: f32 = 28.;
 const NOTICE_HEIGHT: f32 = 57.;
 const INTRO_HEIGHT: f32 = 33.;
@@ -1969,8 +1552,7 @@ const MAX_COLUMNS: usize = 6;
 pub(super) enum Card {
     Mojang(String),
     Owned(GroupKey),
-    Shop(i32),
-    Bundle(i32),
+    Catalog(i32),
     Emote(i32),
     Outfit(i32),
     Skin(i32),
@@ -2047,8 +1629,7 @@ fn card_element(ctx: &GridCtx, card: &Card) -> Option<Element> {
     match card {
         Card::Mojang(id) => data.mojang_cape(id).map(|cape| mojang_card(ctx, cape)),
         Card::Owned(id) => data.group(*id).map(|group| owned_card(ctx, group)),
-        Card::Shop(id) => data.store_item(*id).map(|item| shop_card(ctx, item)),
-        Card::Bundle(id) => data.bundle(*id).map(|bundle| bundle_card(ctx, bundle)),
+        Card::Catalog(id) => data.store_item(*id).map(|item| catalog_card(ctx, item)),
         Card::Emote(id) => data
             .emotes()
             .iter()
@@ -2187,10 +1768,8 @@ impl GridCtx<'_> {
     fn select(&self, picked: Selection) -> EventHandler<()> {
         let mut selection = self.shared.selection;
         let mut trying_on = self.shared.trying_on;
-        let mut show_cart = self.shared.show_cart;
         let mut adding_skin = self.shared.adding_skin;
         EventHandler::new(move |()| {
-            show_cart.set(false);
             adding_skin.set(false);
             trying_on.set(true);
             selection.set(Some(picked.clone()));
@@ -2231,55 +1810,6 @@ fn equip_strip(equipped: bool) -> (&'static str, IconType) {
     }
 }
 
-fn featured_rows(ctx: &GridCtx) -> Vec<Block> {
-    let data = ctx.data;
-    let Some(store) = &data.store else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (text, items) in [
-        (t("oneclient.wardrobe.featured.popular"), &store.popular),
-        (t("oneclient.wardrobe.featured.new"), &store.newest),
-    ] {
-        let cards: Vec<Card> = items
-            .iter()
-            .filter(|item| data.matches(&item.name))
-            .map(|item| Card::Shop(item.id))
-            .collect();
-        if !cards.is_empty() {
-            out.push(ctx.anchor(text));
-            out.push(ctx.grid(cards));
-        }
-    }
-    let bundles: Vec<Card> = store
-        .bundles
-        .iter()
-        .filter(|bundle| data.matches(&bundle.name))
-        .map(|bundle| Card::Bundle(bundle.id))
-        .collect();
-    if !bundles.is_empty() {
-        out.push(ctx.anchor(t("oneclient.wardrobe.featured.bundles")));
-        out.push(ctx.grid(bundles));
-    }
-    out
-}
-
-/// Owned cards, then the store's under a small label so the two never blur together
-fn owned_then_shop(owned: Vec<Card>, shop: Vec<Card>) -> Vec<Block> {
-    let mut out = Vec::new();
-    if !owned.is_empty() {
-        out.push(Block::Cards(owned));
-    }
-    if !shop.is_empty() {
-        out.push(Block::fixed(
-            store_label(t("oneclient.wardrobe.store.section")),
-            STORE_LABEL_HEIGHT,
-        ));
-        out.push(Block::Cards(shop));
-    }
-    out
-}
-
 fn store_missing(data: &WardrobeData, kind: CosmeticType) -> bool {
     data.store
         .as_ref()
@@ -2289,12 +1819,9 @@ fn store_missing(data: &WardrobeData, kind: CosmeticType) -> bool {
 fn cosmetics_content(ctx: &GridCtx) -> Vec<Block> {
     let data = ctx.data;
     let mut out = Vec::new();
-    let searching = !data.query.trim().is_empty();
-    let store_down = data.store.as_ref().is_some_and(|store| store.failed);
-    out.extend(featured_rows(ctx));
 
-    for (kind, text) in &categories() {
-        if *kind == CosmeticType::Cape {
+    for (kind, text) in categories() {
+        if kind == CosmeticType::Cape {
             let capes = cape_groups(ctx);
             if !capes.is_empty() {
                 out.push(ctx.anchor(text));
@@ -2303,51 +1830,65 @@ fn cosmetics_content(ctx: &GridCtx) -> Vec<Block> {
             continue;
         }
 
-        let owned = data.groups(*kind);
-        let shop = data.shop(*kind);
-        let missing = !searching && !store_down && store_missing(data, *kind);
-        if owned.is_empty() && shop.is_empty() && !missing {
-            continue;
-        }
-
-        out.push(ctx.anchor(text));
-        out.extend(owned_then_shop(
-            owned
-                .into_iter()
-                .map(|group| Card::Owned(group.key()))
-                .collect(),
-            shop.iter().map(|item| Card::Shop(item.id)).collect(),
-        ));
-        if missing {
-            out.push(Block::notice(t("oneclient.wardrobe.store.unreachable")));
+        let owned = data.groups(kind);
+        if !owned.is_empty() {
+            out.push(ctx.anchor(text));
+            out.push(
+                ctx.grid(
+                    owned
+                        .into_iter()
+                        .map(|group| Card::Owned(group.key()))
+                        .collect(),
+                ),
+            );
         }
     }
 
-    let emotes = owned_then_shop(
-        data.emotes()
-            .iter()
-            .filter(|emote| data.matches(&emote.name))
-            .map(|emote| Card::Emote(emote.id))
-            .collect(),
-        data.shop(CosmeticType::Emote)
-            .iter()
-            .map(|item| Card::Shop(item.id))
-            .collect(),
-    );
-    let emotes_missing = !searching && !store_down && store_missing(data, CosmeticType::Emote);
-    if !emotes.is_empty() || emotes_missing {
+    let emotes: Vec<Card> = data
+        .emotes()
+        .iter()
+        .filter(|emote| data.matches(&emote.name))
+        .map(|emote| Card::Emote(emote.id))
+        .collect();
+    if !emotes.is_empty() {
         out.push(ctx.anchor(t("oneclient.wardrobe.category.emotes")));
-        out.extend(emotes);
-        if emotes_missing {
-            out.push(Block::notice(t("oneclient.wardrobe.store.unreachable")));
-        }
+        out.push(ctx.grid(emotes));
     }
-
     if out.is_empty() {
         out.push(Block::notice(t("oneclient.wardrobe.cosmetics.no_match")));
     }
-    if store_down {
-        out.insert(0, Block::notice(t("oneclient.wardrobe.store.unreachable")));
+    out
+}
+
+fn catalog_content(ctx: &GridCtx, loading: bool) -> Vec<Block> {
+    let data = ctx.data;
+    if let Some(error) = &data.store_error {
+        return vec![Block::notice(error.clone())];
+    }
+    if loading {
+        return vec![Block::notice(t("oneclient.wardrobe.catalog.loading"))];
+    }
+    if data.store.as_ref().is_some_and(|store| store.failed) {
+        return vec![Block::notice(t("oneclient.wardrobe.catalog.unreachable"))];
+    }
+
+    let mut out = Vec::new();
+    let emotes = (CosmeticType::Emote, t("oneclient.wardrobe.category.emotes"));
+    for (kind, text) in categories().into_iter().chain([emotes]) {
+        let items = data.catalog_items(kind);
+        let missing = data.query.trim().is_empty() && store_missing(data, kind);
+        if items.is_empty() && !missing {
+            continue;
+        }
+        out.push(ctx.anchor(text));
+        if missing {
+            out.push(Block::notice(t("oneclient.wardrobe.catalog.unreachable")));
+        } else {
+            out.push(ctx.grid(items.iter().map(|item| Card::Catalog(item.id)).collect()));
+        }
+    }
+    if out.is_empty() {
+        out.push(Block::notice(t("oneclient.wardrobe.cosmetics.no_match")));
     }
     out
 }
@@ -2361,17 +1902,10 @@ fn cape_groups(ctx: &GridCtx) -> Vec<Block> {
             .filter(|cape| data.matches(&cape.alias))
             .collect::<Vec<&MojangCape>>()
     });
-    let plus_matches = data.plus.as_ref().map(|_| {
-        (
-            data.groups(CosmeticType::Cape),
-            data.shop(CosmeticType::Cape),
-        )
-    });
+    let plus_matches = data.plus.as_ref().map(|_| data.groups(CosmeticType::Cape));
     if searching
         && mojang_matches.as_ref().is_some_and(Vec::is_empty)
-        && plus_matches
-            .as_ref()
-            .is_some_and(|(owned, shop)| owned.is_empty() && shop.is_empty())
+        && plus_matches.as_ref().is_some_and(Vec::is_empty)
     {
         return Vec::new();
     }
@@ -2412,7 +1946,7 @@ fn cape_groups(ctx: &GridCtx) -> Vec<Block> {
         t("oneclient.wardrobe.capes.plus.description"),
     ));
 
-    let Some((owned, shop)) = plus_matches else {
+    let Some(owned) = plus_matches else {
         out.push(Block::notice(match &data.plus_error {
             Some(error) => error.clone(),
             None => t("oneclient.wardrobe.capes.plus.loading").into(),
@@ -2420,27 +1954,21 @@ fn cape_groups(ctx: &GridCtx) -> Vec<Block> {
         return out;
     };
 
-    if owned.is_empty() && shop.is_empty() {
-        let store_down = data.store.as_ref().is_some_and(|store| store.failed);
-        out.push(Block::notice(
-            if !store_down && store_missing(data, CosmeticType::Cape) {
-                t("oneclient.wardrobe.store.unreachable")
-            } else if searching {
-                t("oneclient.wardrobe.capes.plus.no_match")
-            } else if store_down {
-                t("oneclient.wardrobe.capes.plus.empty")
-            } else {
-                t("oneclient.wardrobe.capes.plus.not_found")
-            },
-        ));
+    if owned.is_empty() {
+        out.push(Block::notice(if searching {
+            t("oneclient.wardrobe.capes.plus.no_match")
+        } else {
+            t("oneclient.wardrobe.capes.plus.empty")
+        }));
     } else {
-        out.extend(owned_then_shop(
-            owned
-                .into_iter()
-                .map(|group| Card::Owned(group.key()))
-                .collect(),
-            shop.iter().map(|item| Card::Shop(item.id)).collect(),
-        ));
+        out.push(
+            ctx.grid(
+                owned
+                    .into_iter()
+                    .map(|group| Card::Owned(group.key()))
+                    .collect(),
+            ),
+        );
     }
 
     out
@@ -2608,83 +2136,12 @@ fn owned_card(ctx: &GridCtx, group: &CosmeticGroup) -> Element {
     .into_element()
 }
 
-fn shop_card(ctx: &GridCtx, item: &StoreItem) -> Element {
+fn catalog_card(ctx: &GridCtx, item: &StoreItem) -> Element {
     let data = ctx.data;
-    let variant = data.shop_variant(item);
-    let owned_ids = data.owned_ids();
-    let owned = data.fully_owned(item) || owned_ids.contains(&variant.id);
-    let in_cart = data.cart_keys.contains(&cart_key(variant.id));
-    let variants = item.ui_variants();
-    let ownership_known = data.plus.is_some();
-
-    let (action_label, action_icon, action_enabled) = if owned {
-        (t("oneclient.wardrobe.action.owned"), IconType::Check, false)
-    } else if in_cart {
-        (
-            t("oneclient.wardrobe.action.in_cart"),
-            IconType::Check,
-            false,
-        )
-    } else {
-        (
-            t("oneclient.wardrobe.action.add_to_cart"),
-            IconType::Plus,
-            ownership_known,
-        )
-    };
-
-    let badge = if owned {
-        None
-    } else if item.discounted() {
-        Some(Badge::text(
-            tf(
-                "oneclient.wardrobe.badge.off",
-                &[&item.discount_percent().unwrap_or(0)],
-            ),
-            BadgeStyle::Sale,
-        ))
-    } else if is_new(&item.created_at) {
-        Some(Badge::text(
-            t("oneclient.wardrobe.badge.new"),
-            BadgeStyle::New,
-        ))
-    } else {
-        None
-    };
-
-    let detail = rect()
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .spacing(6.)
-        .child(price_label(
-            item.base_price,
-            item.final_price(),
-            item.discounted(),
-        ))
-        .maybe_child((variants.len() > 1).then(|| {
-            label()
-                .text(tf("oneclient.wardrobe.bundled", &[&variants.len()]))
-                .font_size(text_size(11.))
-                .color(colors::fg_secondary())
-        }))
-        .into_element();
-
-    let add = {
-        let cart = ctx.shared.cart;
-        let status = ctx.shared.status;
-        let item = item.clone();
-        let variant = variant.clone();
-        let already_owned = owned_ids.contains(&variant.id);
-        EventHandler::new(move |()| add_to_cart(already_owned, cart, status, &item, &variant))
-    };
-    let buy = ctx.run(WardrobeAction::BuyNow {
-        account: data.account,
-        cosmetic: variant.id,
-        name: cart_name(item, &variant),
-    });
-    let preview = ctx.select(Selection::Shop(item.id));
-
-    let swatches: Vec<Swatch> = variants
+    let variant = data.catalog_variant(item);
+    let preview = ctx.select(Selection::Catalog(item.id));
+    let swatches = item
+        .ui_variants()
         .iter()
         .map(|option| Swatch {
             id: option.id,
@@ -2697,127 +2154,33 @@ fn shop_card(ctx: &GridCtx, item: &StoreItem) -> Element {
             selected: option.id == variant.id,
         })
         .collect();
-    let on_pick = {
-        let mut picks = ctx.shared.store_picks;
-        let item_id = item.id;
-        EventHandler::new(move |variant_id: i32| {
-            picks.write().insert(item_id, variant_id);
-        })
-    };
+    let mut picks = ctx.shared.store_picks;
+    let item_id = item.id;
 
     WardrobeCard {
         name: item.name.clone(),
-        detail,
-        action_label,
-        action_icon,
+        detail: detail_text(type_label(item.kind)),
+        action_label: t("oneclient.wardrobe.action.preview"),
+        action_icon: IconType::Eye,
         equipped: false,
-        action_enabled,
-        selected: ctx.selected() == Some(Selection::Shop(item.id)),
-        badge,
-        thumbnail: shop_thumbnail(data, item, &variant, false),
+        action_enabled: true,
+        selected: ctx.selected() == Some(Selection::Catalog(item.id)),
+        badge: None,
+        thumbnail: catalog_thumbnail(data, item, &variant, false),
         preview: variant
             .preview_url
             .clone()
             .or_else(|| item.preview_url.clone())
             .filter(|_| item.kind != CosmeticType::Pet),
-        menu: vec![
-            {
-                let preview = preview.clone();
-                MenuAction::new(
-                    IconType::Eye,
-                    t("oneclient.wardrobe.action.preview"),
-                    true,
-                    move |()| preview.call(()),
-                )
-            },
-            {
-                let add = add.clone();
-                MenuAction::new(
-                    IconType::Plus,
-                    t("oneclient.wardrobe.action.add_to_cart"),
-                    !in_cart && !owned && ownership_known,
-                    move |()| add.call(()),
-                )
-            },
-            MenuAction::new(
-                IconType::LinkExternal01,
-                t("oneclient.wardrobe.action.buy_now"),
-                !owned && ownership_known,
-                move |()| buy.call(()),
-            ),
-        ],
+        menu: Vec::new(),
         rename: None,
         enabled: true,
         swatches,
-        on_pick: Some(on_pick),
-        on_select: preview,
-        on_action: add,
-    }
-    .into_element()
-}
-
-fn bundle_card(ctx: &GridCtx, bundle: &BundleInfo) -> Element {
-    let data = ctx.data;
-    let view = ctx.select(Selection::Bundle(bundle.id));
-    let mut status = ctx.shared.status;
-    let buy = match bundle.store_product_id.clone() {
-        Some(product) => ctx.run(WardrobeAction::Checkout {
-            account: data.account,
-            products: vec![product],
-        }),
-        None => {
-            let message = tf("oneclient.wardrobe.not_purchasable", &[&bundle.name]);
-            EventHandler::new(move |()| status.set(Some(message.clone())))
-        }
-    };
-
-    WardrobeCard {
-        name: bundle.name.clone(),
-        detail: price_label(bundle.base_price, bundle.final_price(), bundle.discounted()),
-        action_label: t("oneclient.wardrobe.action.view_bundle"),
-        action_icon: IconType::ArrowRight,
-        equipped: false,
-        action_enabled: true,
-        selected: ctx.selected() == Some(Selection::Bundle(bundle.id)),
-        badge: Some(if bundle.discounted() {
-            Badge::text(
-                tf(
-                    "oneclient.wardrobe.badge.save",
-                    &[&bundle.discount_percent().unwrap_or(0)],
-                ),
-                BadgeStyle::Sale,
-            )
-        } else {
-            Badge::text(t("oneclient.wardrobe.badge.bundle"), BadgeStyle::Accent)
-        }),
-        thumbnail: CoverThumb {
-            url: bundle.asset_id.map(api::asset_url),
-        }
-        .into_element(),
-        preview: None,
-        menu: vec![
-            {
-                let view = view.clone();
-                MenuAction::new(
-                    IconType::ArrowRight,
-                    t("oneclient.wardrobe.action.view_bundle"),
-                    true,
-                    move |()| view.call(()),
-                )
-            },
-            MenuAction::new(
-                IconType::LinkExternal01,
-                t("oneclient.wardrobe.action.buy_now"),
-                true,
-                move |()| buy.call(()),
-            ),
-        ],
-        rename: None,
-        enabled: true,
-        swatches: Vec::new(),
-        on_pick: None,
-        on_select: view.clone(),
-        on_action: view,
+        on_pick: Some(EventHandler::new(move |variant_id: i32| {
+            picks.write().insert(item_id, variant_id);
+        })),
+        on_select: preview.clone(),
+        on_action: preview,
     }
     .into_element()
 }
@@ -3052,7 +2415,6 @@ fn skins_content(ctx: &GridCtx) -> Vec<Block> {
     };
 
     let mut adding_skin = ctx.shared.adding_skin;
-    let mut show_cart = ctx.shared.show_cart;
     let mut status = ctx.shared.status;
     let busy = ctx.data.busy;
     let mut out = vec![Block::intro(
@@ -3064,7 +2426,6 @@ fn skins_content(ctx: &GridCtx) -> Vec<Block> {
             Button::new()
                 .secondary()
                 .on_press(move |_| {
-                    show_cart.set(false);
                     if !busy {
                         status.set(None);
                     }

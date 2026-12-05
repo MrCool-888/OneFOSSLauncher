@@ -10,8 +10,8 @@ use oneclient_auth::MinecraftAccount;
 use oneclient_mc::{MojangFullPlayerProfile, SkinVariant};
 use oneclient_polyplus::PlusError;
 use oneclient_polyplus::api::{
-    self, BodySlot, BundleInfo, CosmeticType, OutfitList, PlayerCosmetics, SkinList, SkinModel,
-    StoreItem, StoreSort, Transaction,
+    self, BodySlot, CosmeticType, OutfitList, PlayerCosmetics, SkinList, SkinModel, StoreItem,
+    StoreSort, Transaction,
 };
 use oneclient_polyplus::colors::{self, AURA_SLOT, Palette, SavedColors};
 use uuid::Uuid;
@@ -554,14 +554,10 @@ const STORE_TYPES: [CosmeticType; 13] = [
     CosmeticType::Effect,
     CosmeticType::Emote,
 ];
-const FEATURED_ROW_SIZE: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct StoreData {
     pub by_type: Vec<(CosmeticType, Vec<StoreItem>)>,
-    pub popular: Vec<StoreItem>,
-    pub newest: Vec<StoreItem>,
-    pub bundles: Vec<BundleInfo>,
     pub failed: bool,
     pub missing: Vec<CosmeticType>,
 }
@@ -578,8 +574,6 @@ impl StoreData {
         self.by_type
             .iter()
             .flat_map(|(_, items)| items.iter())
-            .chain(self.popular.iter())
-            .chain(self.newest.iter())
             .find(|item| item.id == id)
     }
 
@@ -587,8 +581,6 @@ impl StoreData {
         self.by_type
             .iter()
             .flat_map(|(_, items)| items.iter())
-            .chain(self.popular.iter())
-            .chain(self.newest.iter())
             .find(|item| match item.variants.as_deref() {
                 Some(variants) if !variants.is_empty() => {
                     variants.iter().any(|entry| entry.id == variant)
@@ -621,13 +613,6 @@ impl QueryCapability for StoreQuery {
             )
         }))
         .await;
-        let (popular, newest, bundles) = futures_util::future::join3(
-            api::search_store(StoreSort::Popularity, None, FEATURED_ROW_SIZE),
-            api::search_store(StoreSort::Newest, None, FEATURED_ROW_SIZE),
-            api::search_bundles(FEATURED_ROW_SIZE),
-        )
-        .await;
-
         if let Some((_, Err(PlusError::ConsentRequired))) = per_type.first() {
             return Err(plus_message(PlusError::ConsentRequired));
         }
@@ -641,18 +626,6 @@ impl QueryCapability for StoreQuery {
             by_type: per_type
                 .into_iter()
                 .filter_map(|(kind, result)| result.ok().map(|items| (kind, items)))
-                .collect(),
-            popular: popular.unwrap_or_default(),
-            newest: newest.unwrap_or_default(),
-            bundles: bundles
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|bundle| {
-                    bundle
-                        .store_product_id
-                        .as_deref()
-                        .is_some_and(|id| !id.trim().is_empty())
-                })
                 .collect(),
             failed,
             missing,
@@ -681,31 +654,6 @@ impl QueryCapability for TransactionsQuery {
 
 pub fn use_store() -> UseQuery<StoreQuery> {
     use_query(Query::new(StoreKeys, StoreQuery).stale_time(Duration::from_secs(5 * 60)))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct StoreSuggestQuery;
-
-impl QueryCapability for StoreSuggestQuery {
-    type Ok = Vec<api::StoreSuggestion>;
-    type Err = String;
-    type Keys = String;
-
-    async fn run(&self, text: &Self::Keys) -> Result<Self::Ok, Self::Err> {
-        api::suggest_store(text).await.map_err(plus_message)
-    }
-}
-
-/// Live search dropdown rows; idle while `text` is blank
-pub fn use_store_suggestions(text: &str) -> UseQuery<StoreSuggestQuery> {
-    let text = text.trim();
-    use_query(
-        Query::new(
-            (!text.is_empty()).then(|| text.to_string()),
-            StoreSuggestQuery,
-        )
-        .stale_time(Duration::from_secs(60)),
-    )
 }
 
 pub fn use_transactions(account: Uuid) -> UseQuery<TransactionsQuery> {
@@ -802,9 +750,7 @@ async fn invalidate_after(action: &WardrobeAction) {
         | WardrobeAction::RenameOutfit { .. }
         | WardrobeAction::FavoriteOutfit { .. }
         | WardrobeAction::DeleteOutfit { .. } => (false, false, true, true, false),
-        WardrobeAction::Checkout { .. }
-        | WardrobeAction::BuyNow { .. }
-        | WardrobeAction::RedeemGiftCode { .. } => (false, true, false, false, true),
+        WardrobeAction::RedeemGiftCode { .. } => (false, true, false, false, true),
     };
     if look {
         QueriesStorage::<MojangLookQuery>::invalidate_all().await;
@@ -822,87 +768,6 @@ async fn invalidate_after(action: &WardrobeAction) {
     if transactions {
         QueriesStorage::<TransactionsQuery>::invalidate_all().await;
     }
-}
-
-struct PurchaseWatch {
-    begun: std::time::Instant,
-    pending: u32,
-}
-
-static WATCHING: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, PurchaseWatch>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
-
-const WATCH_INTERVAL: Duration = Duration::from_secs(4);
-const WATCH_LIMIT: Duration = Duration::from_secs(15 * 60);
-
-fn owned_ids(player: &PlayerCosmetics) -> std::collections::HashSet<(bool, i32)> {
-    player
-        .cosmetics
-        .iter()
-        .flat_map(|group| group.variants.iter().map(|variant| (false, variant.id)))
-        .chain(player.emotes.iter().map(|emote| (true, emote.id)))
-        .collect()
-}
-
-fn watch_purchases(account: Uuid) {
-    let started = WATCHING.lock().is_ok_and(|mut watching| {
-        let pending = watching.get(&account).map_or(0, |watch| watch.pending);
-        watching
-            .insert(
-                account,
-                PurchaseWatch {
-                    begun: std::time::Instant::now(),
-                    pending: pending + 1,
-                },
-            )
-            .is_none()
-    });
-    if !started {
-        return;
-    }
-    freya::prelude::spawn_in_window(async move {
-        let mut minecraft = None;
-        let mut baseline = None;
-        loop {
-            let expired = WATCHING.lock().map_or(true, |mut watching| {
-                let expired = watching
-                    .get(&account)
-                    .is_none_or(|watch| watch.pending == 0 || watch.begun.elapsed() >= WATCH_LIMIT);
-                if expired {
-                    watching.remove(&account);
-                }
-                expired
-            });
-            if expired {
-                break;
-            }
-            if minecraft.is_none() {
-                minecraft = fresh_account(account).await.ok();
-            }
-            let latest = match &minecraft {
-                Some(minecraft) => api::fetch_player(minecraft)
-                    .await
-                    .ok()
-                    .map(|player| owned_ids(&player)),
-                None => None,
-            };
-            match (latest, &baseline) {
-                (Some(latest), Some(previous)) if latest != *previous => {
-                    QueriesStorage::<PlusCosmeticsQuery>::invalidate_all().await;
-                    QueriesStorage::<TransactionsQuery>::invalidate_all().await;
-                    if let Ok(mut watching) = WATCHING.lock()
-                        && let Some(watch) = watching.get_mut(&account)
-                    {
-                        watch.pending = watch.pending.saturating_sub(1);
-                    }
-                    baseline = Some(latest);
-                }
-                (Some(latest), None) => baseline = Some(latest),
-                _ => {}
-            }
-            tokio::time::sleep(WATCH_INTERVAL).await;
-        }
-    });
 }
 
 pub async fn invalidate_wardrobe_queries() {
@@ -953,15 +818,6 @@ pub enum WardrobeAction {
     AddSkinUsername {
         account: Uuid,
         username: String,
-    },
-    Checkout {
-        account: Uuid,
-        products: Vec<String>,
-    },
-    BuyNow {
-        account: Uuid,
-        cosmetic: i32,
-        name: String,
     },
     RedeemGiftCode {
         account: Uuid,
@@ -1052,9 +908,6 @@ impl WardrobeAction {
             Self::AddSkinFile { .. } | Self::AddSkinUrl { .. } | Self::AddSkinUsername { .. } => {
                 Some(t("oneclient.wardrobe.pending.adding_skin").into())
             }
-            Self::Checkout { .. } | Self::BuyNow { .. } => {
-                Some(t("oneclient.wardrobe.pending.checkout").into())
-            }
             Self::RedeemGiftCode { .. } => Some(t("oneclient.wardrobe.pending.redeeming").into()),
             Self::DeleteSkin { name, .. } | Self::DeleteOutfit { name, .. } => {
                 Some(tf("oneclient.wardrobe.pending.deleting", &[&name]))
@@ -1085,8 +938,6 @@ impl WardrobeAction {
             | Self::AddSkinFile { account, .. }
             | Self::AddSkinUrl { account, .. }
             | Self::AddSkinUsername { account, .. }
-            | Self::Checkout { account, .. }
-            | Self::BuyNow { account, .. }
             | Self::RedeemGiftCode { account, .. }
             | Self::RenameSkin { account, .. }
             | Self::FavoriteSkin { account, .. }
@@ -1116,16 +967,8 @@ impl MutationCapability for WardrobeMutation {
         run_action(&account, keys).await
     }
 
-    async fn on_settled(&self, keys: &Self::Keys, result: &Result<Self::Ok, Self::Err>) {
+    async fn on_settled(&self, keys: &Self::Keys, _result: &Result<Self::Ok, Self::Err>) {
         invalidate_after(keys).await;
-        if result.is_ok()
-            && matches!(
-                keys,
-                WardrobeAction::Checkout { .. } | WardrobeAction::BuyNow { .. }
-            )
-        {
-            watch_purchases(keys.account());
-        }
     }
 }
 
@@ -1444,15 +1287,7 @@ async fn run_action(account: &MinecraftAccount, action: &WardrobeAction) -> Resu
             Ok(tf("oneclient.wardrobe.deleted", &[&name]))
         }
         WardrobeAction::ApplyOutfit { id, name, .. } => apply_outfit(account, *id, name).await,
-        WardrobeAction::Checkout { products, .. } => checkout(account, products).await,
         WardrobeAction::RedeemGiftCode { code, .. } => redeem_gift_code(account, code).await,
-        WardrobeAction::BuyNow { cosmetic, name, .. } => {
-            let product = api::store_product_id(*cosmetic)
-                .await
-                .map_err(plus_message)?
-                .ok_or_else(|| tf("oneclient.wardrobe.checkout.not_purchasable", &[&name]))?;
-            checkout(account, &[product]).await
-        }
         WardrobeAction::CreateOutfit { .. } => {
             let profile = mojang_profile(account).await?;
             let skin_id = record_current_skin(account, &profile, true)
@@ -1552,28 +1387,6 @@ async fn run_action(account: &MinecraftAccount, action: &WardrobeAction) -> Resu
             })
         }
     }
-}
-
-async fn checkout(account: &MinecraftAccount, products: &[String]) -> Result<String, String> {
-    if products.is_empty() {
-        return Err(t("oneclient.wardrobe.checkout.empty").into());
-    }
-    let checkout = api::create_checkout(account, products)
-        .await
-        .map_err(|err| match err {
-            PlusError::Api { status: 409, body } if !body.trim().is_empty() => {
-                body.trim().to_string()
-            }
-            PlusError::Api { status: 409, .. } => {
-                t("oneclient.wardrobe.checkout.already_owned").into()
-            }
-            other => plus_message(other),
-        })?;
-    if checkout.completed {
-        return Ok(t("oneclient.wardrobe.checkout.completed").into());
-    }
-    crate::platform::open_url(&checkout.url);
-    Ok(t("oneclient.wardrobe.checkout.opened").into())
 }
 
 async fn redeem_gift_code(account: &MinecraftAccount, code: &str) -> Result<String, String> {

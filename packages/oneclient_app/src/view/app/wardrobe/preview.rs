@@ -6,11 +6,10 @@ use oneclient_polyplus::colors::{AURA_SLOT, SavedColors};
 use uuid::Uuid;
 
 use super::page::{
-    BACK_VIEW_TYPES, Section, Selection, Shared, WardrobeData, add_to_cart, cart_key, cart_name,
-    collection_label, is_new, perform, perform_then, pet_thumbnail, pick_key, shop_thumbnail,
-    toggle_owned, type_label, variant_label, variant_options,
+    BACK_VIEW_TYPES, Section, Selection, Shared, WardrobeData, catalog_thumbnail, collection_label,
+    perform, perform_then, pet_thumbnail, pick_key, toggle_owned, variant_label, variant_options,
 };
-use super::parts::{BACK_YAW, CapeSource, CoverThumb, FRONT_YAW, LookThumb, money, price_label};
+use super::parts::{BACK_YAW, CapeSource, FRONT_YAW, LookThumb, money};
 use crate::components::{
     Button, ColorPicker, ColorSlot, Icon, IconType, ScrollArea, Segment, SegmentedControl,
     TextInput,
@@ -107,19 +106,10 @@ impl Component for RightColumn {
     fn render(&self) -> impl IntoElement {
         let shared = self.shared;
         let mut adding_skin = shared.adding_skin;
-        let mut show_cart = shared.show_cart;
         let picked = shared.selection.read().clone();
         let data = &self.data;
-        let store_enabled = data.plus_available();
 
-        let panel = if *show_cart.read() && store_enabled {
-            CartPane {
-                data: data.clone(),
-                shared,
-                on_close: EventHandler::new(move |()| show_cart.set(false)),
-            }
-            .into_element()
-        } else if *adding_skin.read() && store_enabled {
+        let panel = if *adding_skin.read() && data.plus_available() {
             AddSkinPanel {
                 account: data.account,
                 busy: data.busy,
@@ -131,21 +121,12 @@ impl Component for RightColumn {
                 }),
             }
             .into_element()
-        } else if let Some(Selection::Shop(id)) = picked
+        } else if let Some(Selection::Catalog(id)) = picked
             && data.store_item(id).is_some()
         {
-            StoreDetailPanel {
+            CatalogDetailPanel {
                 data: data.clone(),
                 item: id,
-                shared,
-            }
-            .into_element()
-        } else if let Some(Selection::Bundle(id)) = picked
-            && data.bundle(id).is_some()
-        {
-            BundleDetailPanel {
-                data: data.clone(),
-                bundle: id,
                 shared,
             }
             .into_element()
@@ -165,7 +146,10 @@ impl Component for RightColumn {
             .content(Content::Flex)
             .spacing(12.)
             .maybe_child(
-                (store_enabled && data.outfits_error.is_none()).then(|| OutfitSwitcher {
+                (self.section != Section::Catalog
+                    && data.plus_available()
+                    && data.outfits_error.is_none())
+                .then(|| OutfitSwitcher {
                     data: data.clone(),
                     shared,
                 }),
@@ -867,410 +851,44 @@ impl Component for VariantChip {
 }
 
 #[derive(PartialEq)]
-struct CartPane {
-    data: WardrobeData,
-    shared: Shared,
-    on_close: EventHandler<()>,
-}
-
-impl Component for CartPane {
-    fn render(&self) -> impl IntoElement {
-        let shared = self.shared;
-        let mut cart = shared.cart;
-        let items = cart.read().clone();
-        let close = self.on_close.clone();
-        let account = self.data.account;
-        let status = shared.status.read().clone();
-
-        let body = if items.is_empty() {
-            centered(t("oneclient.wardrobe.cart.empty"))
-        } else {
-            let priced = items
-                .iter()
-                .all(|item| item.final_price.or(item.base_price).is_some());
-            let subtotal: f32 = items.iter().map(|item| item.base_price.unwrap_or(0.)).sum();
-            let total: f32 = items
-                .iter()
-                .map(|item| item.final_price.or(item.base_price).unwrap_or(0.))
-                .sum();
-            let discount = if priced {
-                (subtotal - total).max(0.)
-            } else {
-                0.
-            };
-            let products: Vec<String> = items.iter().map(|item| item.product_id.clone()).collect();
-            let count = items.len();
-            let busy = self.data.busy;
-            let checkout = shared.run(WardrobeAction::Checkout { account, products });
-
-            let rows: Vec<Element> = items
-                .into_iter()
-                .map(|item| {
-                    let key = item.key.clone();
-                    CartRow {
-                        item,
-                        on_remove: EventHandler::new(move |()| {
-                            cart.write().retain(|entry| entry.key != key);
-                        }),
-                    }
-                    .into_element()
-                })
-                .collect();
-
-            rect()
-                .vertical()
-                .width(Size::fill())
-                .height(Size::fill())
-                .content(Content::Flex)
-                .spacing(11.)
-                .child(
-                    ScrollArea::new()
-                        .width(Size::fill())
-                        .height(Size::flex(1.0))
-                        .spacing(11.)
-                        .children(rows),
-                )
-                .child(totals_row(
-                    t("oneclient.wardrobe.cart.subtotal"),
-                    if priced {
-                        money(subtotal)
-                    } else {
-                        "—".into()
-                    },
-                    colors::fg_primary(),
-                    false,
-                ))
-                .maybe_child((discount > 0.).then(|| {
-                    totals_row(
-                        t("oneclient.wardrobe.cart.discounts"),
-                        format!("-{}", money(discount)),
-                        colors::success(),
-                        false,
-                    )
-                }))
-                .child(totals_row(
-                    t("oneclient.wardrobe.cart.total"),
-                    if !priced {
-                        "—".into()
-                    } else if total <= 0. {
-                        t("oneclient.wardrobe.price.free").into()
-                    } else {
-                        money(total)
-                    },
-                    colors::fg_primary(),
-                    true,
-                ))
-                .maybe_child(status_text(&status))
-                .child(
-                    Button::new()
-                        .primary()
-                        .width(Size::fill())
-                        .enabled(!busy)
-                        .on_press(move |_| checkout.call(()))
-                        .child(Icon::new(IconType::LinkExternal01).size(14.))
-                        .text(if count == 1 {
-                            tf("oneclient.wardrobe.cart.checkout.one", &[&count])
-                        } else {
-                            tf("oneclient.wardrobe.cart.checkout.other", &[&count])
-                        }),
-                )
-                .into_element()
-        };
-
-        wardrobe_panel()
-            .vertical()
-            .width(Size::fill())
-            .height(Size::fill())
-            .content(Content::Flex)
-            .padding(Gaps::new_all(16.))
-            .spacing(12.)
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::Flex)
-                    .cross_align(Alignment::Center)
-                    .child(
-                        label()
-                            .text(t("oneclient.wardrobe.cart.title"))
-                            .width(Size::flex(1.0))
-                            .font_size(text_size(16.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .color(colors::fg_primary()),
-                    )
-                    .child(
-                        Button::new()
-                            .secondary()
-                            .icon()
-                            .tooltip(t("oneclient.common.close"))
-                            .on_press(move |_| close.call(()))
-                            .child(Icon::new(IconType::XClose).size(14.)),
-                    ),
-            )
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(body),
-            )
-    }
-}
-
-fn totals_row(text: &str, value: String, color: Color, large: bool) -> Element {
-    rect()
-        .horizontal()
-        .width(Size::fill())
-        .content(Content::Flex)
-        .cross_align(Alignment::Center)
-        .child(
-            label()
-                .text(text.to_string())
-                .width(Size::flex(1.0))
-                .font_size(text_size(if large { 18. } else { 12. }))
-                .color(colors::fg_primary()),
-        )
-        .child(
-            label()
-                .text(value)
-                .font_size(text_size(if large { 22. } else { 12. }))
-                .font_weight(if large {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .color(color),
-        )
-        .into_element()
-}
-
-#[derive(PartialEq)]
-struct CartRow {
-    item: super::page::CartEntry,
-    on_remove: EventHandler<()>,
-}
-
-impl Component for CartRow {
-    fn render(&self) -> impl IntoElement {
-        let item = &self.item;
-        let remove = self.on_remove.clone();
-
-        panel_box()
-            .horizontal()
-            .width(Size::fill())
-            .height(Size::px(81.))
-            .content(Content::Flex)
-            .padding(Gaps::new_symmetric(11., 13.))
-            .cross_align(Alignment::Center)
-            .spacing(13.)
-            .child(
-                rect()
-                    .width(Size::px(58.))
-                    .height(Size::px(58.))
-                    .corner_radius(rounded(5.))
-                    .background(colors::page())
-                    .overflow(Overflow::Clip)
-                    .child(CoverThumb {
-                        url: item.cover_asset_id.map(api::asset_url),
-                    }),
-            )
-            .child(
-                rect()
-                    .vertical()
-                    .width(Size::flex(1.0))
-                    .spacing(2.)
-                    .child(
-                        label()
-                            .text(item.name.clone())
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
-                            .width(Size::fill())
-                            .font_size(text_size(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .color(colors::fg_primary()),
-                    )
-                    .maybe_child(
-                        item.description
-                            .clone()
-                            .filter(|text| !text.trim().is_empty())
-                            .map(|text| {
-                                label()
-                                    .text(text)
-                                    .max_lines(2)
-                                    .text_overflow(TextOverflow::Ellipsis)
-                                    .width(Size::fill())
-                                    .font_size(text_size(12.))
-                                    .color(colors::fg_secondary())
-                            }),
-                    ),
-            )
-            .child(
-                rect()
-                    .vertical()
-                    .cross_align(Alignment::End)
-                    .spacing(2.)
-                    .child(price_label(
-                        item.base_price,
-                        item.final_price,
-                        item.discounted(),
-                    ))
-                    .maybe_child(item.discounted().then(|| {
-                        label()
-                            .text(tf(
-                                "oneclient.wardrobe.badge.save",
-                                &[&item.discount_percent.unwrap_or(0)],
-                            ))
-                            .font_size(text_size(12.))
-                            .color(colors::success())
-                    }))
-                    .child(
-                        Button::new()
-                            .ghost()
-                            .icon()
-                            .tooltip(t("oneclient.common.remove"))
-                            .on_press(move |_| remove.call(()))
-                            .child(Icon::new(IconType::Trash01).size(14.)),
-                    ),
-            )
-    }
-}
-
-#[derive(PartialEq)]
-struct StoreDetailPanel {
+struct CatalogDetailPanel {
     data: WardrobeData,
     item: i32,
     shared: Shared,
 }
 
-impl Component for StoreDetailPanel {
+impl Component for CatalogDetailPanel {
     fn render(&self) -> impl IntoElement {
         let data = &self.data;
-        let shared = self.shared;
-        let status = shared.status.read().clone();
-        let Some(item) = data.store_item(self.item).cloned() else {
+        let Some(item) = data.store_item(self.item) else {
             return panel_box()
                 .width(Size::fill())
                 .height(Size::fill())
                 .child(centered(t("oneclient.wardrobe.preview.select_prompt")))
                 .into_element();
         };
-        let variant = data.shop_variant(&item);
-        let owned = data.owned_ids().contains(&variant.id);
-        let in_cart = data.cart_keys.contains(&cart_key(variant.id));
+        let variant = data.catalog_variant(item);
         let variants = item.ui_variants();
-        let mut picks = shared.store_picks;
-
-        let badge = if owned {
-            Some((t("oneclient.wardrobe.badge.owned"), colors::success()))
-        } else if is_new(&item.created_at) {
-            Some((t("oneclient.wardrobe.badge.new"), colors::brand()))
-        } else {
-            None
-        };
-
+        let mut picks = self.shared.store_picks;
+        let item_id = item.id;
         let variant_rows = (variants.len() > 1).then(|| {
-            let item_id = item.id;
-            let chips: Vec<Element> = variants
-                .iter()
-                .map(|option| {
-                    let option_id = option.id;
-                    VariantChip {
-                        text: variant_label(option, &item),
-                        selected: variant_label(option, &item) == variant_label(&variant, &item),
-                        on_press: EventHandler::new(move |()| {
-                            picks.write().insert(item_id, option_id);
-                        }),
-                    }
-                    .into_element()
-                })
-                .collect();
-            chip_rows(chips)
-        });
-
-        let tags: Vec<String> = item
-            .tags
-            .custom
-            .iter()
-            .chain(item.tags.colors.iter())
-            .take(4)
-            .map(|tag| {
-                let mut chars = tag.chars();
-                chars
-                    .next()
-                    .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
-                    .unwrap_or_default()
-            })
-            .collect();
-
-        let add = {
-            let item = item.clone();
-            let variant = variant.clone();
-            EventHandler::new(move |()| {
-                if !in_cart {
-                    add_to_cart(owned, shared.cart, shared.status, &item, &variant);
-                }
-            })
-        };
-        let buy = shared.run(WardrobeAction::BuyNow {
-            account: data.account,
-            cosmetic: variant.id,
-            name: cart_name(&item, &variant),
-        });
-
-        let info = rect()
-            .vertical()
-            .width(Size::fill())
-            .spacing(10.)
-            .child(
-                label()
-                    .text(type_label(item.kind))
-                    .font_size(text_size(12.))
-                    .color(colors::fg_secondary()),
+            chip_rows(
+                variants
+                    .iter()
+                    .map(|option| {
+                        let option_id = option.id;
+                        VariantChip {
+                            text: variant_label(option, item),
+                            selected: option_id == variant.id,
+                            on_press: EventHandler::new(move |()| {
+                                picks.write().insert(item_id, option_id);
+                            }),
+                        }
+                        .into_element()
+                    })
+                    .collect(),
             )
-            .child(
-                label()
-                    .text(item.name.clone())
-                    .width(Size::fill())
-                    .font_size(text_size(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .color(colors::fg_primary()),
-            )
-            .child(price_label(
-                item.base_price,
-                item.final_price(),
-                item.discounted(),
-            ))
-            .maybe_child(variant_rows)
-            .maybe_child((!tags.is_empty()).then(|| {
-                rect()
-                    .horizontal()
-                    .spacing(6.)
-                    .children(tags.into_iter().map(|tag| {
-                        rect()
-                            .padding(Gaps::new_symmetric(3., 8.))
-                            .corner_radius(rounded(5.))
-                            .background(colors::component_bg())
-                            .border(border_all_color(1., colors::component_border()))
-                            .child(
-                                label()
-                                    .text(tag)
-                                    .font_size(text_size(11.))
-                                    .color(colors::fg_primary()),
-                            )
-                            .into_element()
-                    }))
-            }))
-            .maybe_child(
-                item.description
-                    .clone()
-                    .filter(|text| !text.trim().is_empty())
-                    .map(|text| {
-                        label()
-                            .text(text)
-                            .width(Size::fill())
-                            .font_size(text_size(12.))
-                            .color(colors::fg_secondary())
-                    }),
-            );
+        });
 
         rect()
             .vertical()
@@ -1281,168 +899,30 @@ impl Component for StoreDetailPanel {
             .child(
                 panel_box()
                     .width(Size::fill())
-                    .height(Size::percent(55.))
-                    .min_height(Size::px(330.))
-                    .child(shop_thumbnail(data, &item, &variant, true))
-                    .maybe_child(badge.map(|(text, color)| {
-                        rect()
-                            .position(Position::new_absolute().top(12.).left(12.))
-                            .layer(Layer::Relative(1))
-                            .padding(Gaps::new_symmetric(3., 8.))
-                            .corner_radius(rounded(5.))
-                            .background(color)
-                            .child(
-                                label()
-                                    .text(text)
-                                    .font_size(text_size(11.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .color(colors::on_color(color)),
-                            )
-                    })),
+                    .height(Size::flex(1.0))
+                    .child(catalog_thumbnail(data, item, &variant, true)),
             )
             .child(
                 panel_box()
                     .vertical()
                     .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .content(Content::Flex)
-                    .padding(Gaps::new_all(18.))
-                    .spacing(10.)
+                    .padding(Gaps::new_all(16.))
+                    .spacing(8.)
                     .child(
-                        ScrollArea::new()
+                        label()
+                            .text(item.name.clone())
                             .width(Size::fill())
-                            .height(Size::flex(1.0))
-                            .child(info),
+                            .font_size(text_size(16.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .color(colors::fg_primary()),
                     )
-                    .maybe_child(status_text(&status))
-                    .child(if owned {
+                    .child(
                         label()
-                            .text(t("oneclient.wardrobe.preview.already_owned"))
+                            .text(t("oneclient.wardrobe.catalog.preview"))
                             .font_size(text_size(12.))
-                            .color(colors::fg_secondary())
-                            .into_element()
-                    } else {
-                        rect()
-                            .horizontal()
-                            .spacing(8.)
-                            .child(
-                                Button::new()
-                                    .secondary()
-                                    .enabled(!in_cart && !data.busy && data.plus.is_some())
-                                    .on_press(move |_| add.call(()))
-                                    .maybe_child(
-                                        (!in_cart).then(|| Icon::new(IconType::Plus).size(14.)),
-                                    )
-                                    .text(if in_cart {
-                                        t("oneclient.wardrobe.action.in_cart")
-                                    } else {
-                                        t("oneclient.wardrobe.action.add_to_cart")
-                                    }),
-                            )
-                            .child(
-                                Button::new()
-                                    .primary()
-                                    .enabled(!data.busy && data.plus.is_some())
-                                    .on_press(move |_| buy.call(()))
-                                    .child(Icon::new(IconType::LinkExternal01).size(14.))
-                                    .text(t("oneclient.wardrobe.action.buy_now")),
-                            )
-                            .into_element()
-                    }),
-            )
-            .into_element()
-    }
-}
-
-#[derive(PartialEq)]
-struct BundleDetailPanel {
-    data: WardrobeData,
-    bundle: i32,
-    shared: Shared,
-}
-
-impl Component for BundleDetailPanel {
-    fn render(&self) -> impl IntoElement {
-        let shared = self.shared;
-        let status = shared.status.read().clone();
-        let Some(bundle) = self.data.bundle(self.bundle).cloned() else {
-            return panel_box()
-                .width(Size::fill())
-                .height(Size::fill())
-                .into_element();
-        };
-        let mut status_state = shared.status;
-        let buy = match bundle.store_product_id.clone() {
-            Some(product) => shared.run(WardrobeAction::Checkout {
-                account: self.data.account,
-                products: vec![product],
-            }),
-            None => {
-                let message = tf("oneclient.wardrobe.not_purchasable", &[&bundle.name]);
-                EventHandler::new(move |()| status_state.set(Some(message.clone())))
-            }
-        };
-
-        wardrobe_panel()
-            .vertical()
-            .width(Size::fill())
-            .height(Size::fill())
-            .content(Content::Flex)
-            .padding(Gaps::new_all(16.))
-            .spacing(10.)
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::px(200.))
-                    .corner_radius(rounded(5.))
-                    .background(colors::page())
-                    .overflow(Overflow::Clip)
-                    .child(CoverThumb {
-                        url: bundle.asset_id.map(api::asset_url),
-                    }),
-            )
-            .child(
-                label()
-                    .text(t("oneclient.wardrobe.preview.bundle"))
-                    .font_size(text_size(12.))
-                    .color(colors::fg_secondary()),
-            )
-            .child(
-                label()
-                    .text(bundle.name.clone())
-                    .width(Size::fill())
-                    .font_size(text_size(16.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .color(colors::fg_primary()),
-            )
-            .child(price_label(
-                bundle.base_price,
-                bundle.final_price(),
-                bundle.discounted(),
-            ))
-            .maybe_child(
-                bundle
-                    .description
-                    .clone()
-                    .filter(|text| !text.trim().is_empty())
-                    .map(|text| {
-                        label()
-                            .text(text)
-                            .width(Size::fill())
-                            .font_size(text_size(12.))
-                            .color(colors::fg_secondary())
-                    }),
-            )
-            .child(rect().width(Size::fill()).height(Size::flex(1.0)))
-            .maybe_child(status_text(&status))
-            .child(
-                Button::new()
-                    .primary()
-                    .width(Size::fill())
-                    .enabled(!self.data.busy)
-                    .on_press(move |_| buy.call(()))
-                    .child(Icon::new(IconType::LinkExternal01).size(14.))
-                    .text(t("oneclient.wardrobe.action.buy_now")),
+                            .color(colors::fg_secondary()),
+                    )
+                    .maybe_child(variant_rows),
             )
             .into_element()
     }
